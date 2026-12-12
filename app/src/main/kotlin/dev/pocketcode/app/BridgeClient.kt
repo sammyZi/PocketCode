@@ -664,13 +664,16 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     private suspend fun reloadQuietly(id: String) = runCatching { open(id) }
 
-    suspend fun create(title: String?, directory: String?): SessionInfo = if (direct) {
+    /** Which apps this computer runs (OpenCode 2 directly: just OpenCode). */
+    val apps: List<String> get() = info?.agents?.ifEmpty { null } ?: listOf("opencode")
+
+    suspend fun create(title: String?, directory: String?, agent: String? = null): SessionInfo = if (direct) {
         OpenCode2.session(api("session", HttpMethod.Post, buildJsonObject {
             title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
             directory?.takeIf { it.isNotBlank() }?.let { d -> put("location", buildJsonObject { put("directory", d) }) }
         }).data.jsonObject).also { refreshQuietly() }
     } else
-        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }))).also { refreshQuietly() }
+        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }, agent))).also { refreshQuietly() }
 
     suspend fun rename(id: String, title: String) {
         if (direct) { api("session/$id", HttpMethod.Patch, buildJsonObject { put("title", title) }); refreshQuietly(); return }

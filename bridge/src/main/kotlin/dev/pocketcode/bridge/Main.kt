@@ -85,6 +85,7 @@ private val usage = """
       --host <ip>         Address to listen on (default: Tailscale IP, else LAN IP; never 0.0.0.0 unless you pass it)
       --port <n>          Port (default 8787)
       --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)
+      --agents <list>     Apps to offer: opencode, claude, or both (default: both, claude when Claude Code is installed)
       --dir <path>        Default workspace for new sessions (default: current folder)
       --name <text>       Name shown on the phone (default: computer name)
       --devices           List paired devices and exit
@@ -109,13 +110,15 @@ fun main(args: Array<String>) {
     val port = opts["port"]?.toInt() ?: 8787
     val dir = File(opts["dir"] ?: ".").canonicalPath
     val name = opts["name"] ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("bridge")
+    val agents = opts["agents"]?.split(',')?.map { it.trim().lowercase() }
+        ?: listOfNotNull("opencode", ClaudeCode.AGENT.takeIf { ClaudeCode.installed() })
     // One command: reuse an OpenCode that's already running, otherwise start a private one.
     var oc = OpenCode(
         opts["opencode"] ?: "http://127.0.0.1:4096",
         System.getenv("OPENCODE_SERVER_PASSWORD"),
         System.getenv("OPENCODE_SERVER_USERNAME") ?: "opencode",
     )
-    if (opts["opencode"] == null && runBlocking { !oc.health() }) {
+    if ("opencode" in agents && opts["opencode"] == null && runBlocking { !oc.health() }) {
         print("  " + Style.dim("Starting OpenCode (the first start can take a minute)…") + "\r")
         val spawned = runCatching { SpawnedOpenCode.start(File(dir), File(home, "opencode.log")) }
             .getOrElse { return println("  " + Style.bad("Couldn't start OpenCode: ${it.message}") + "\n  Install it with " + Style.bold("npm i -g opencode-ai") + ", or pass --opencode <url>.") }
@@ -123,13 +126,14 @@ fun main(args: Array<String>) {
         val up = runBlocking { withTimeoutOrNull(120.seconds) { while (!oc.health()) delay(300); true } }
         if (up == null) return println("  " + Style.bad("OpenCode didn't start within 2 minutes.") + " See ${File(home, "opencode.log")}").also { spawned.stop() }
     }
-    val ocVersion = runBlocking { oc.version() }
+    val ocVersion = if ("opencode" in agents) runBlocking { oc.version() } else null
     print("\r" + " ".repeat(70) + "\r")
     val hub = Hub()
     val audit = Audit(File(home, "audit.jsonl"))
     val rules = Rules(File(home, "rules.json"))
     val scope = CoroutineScope(Dispatchers.Default)
-    scope.launch {
+    val claude = if (ClaudeCode.AGENT in agents) ClaudeCode(ClaudeCode.defaultCommand(), File(home, "claude.log")) { d -> audit.observe(d); hub.publish(d) } else null
+    if ("opencode" in agents) scope.launch {
         oc.stream { d ->
             audit.observe(d)
             if (d.type == EventType.APPROVAL_REQUESTED && autoApprove(oc, rules, d)) return@stream
@@ -155,7 +159,8 @@ fun main(args: Array<String>) {
     println()
     row("Address", baseUrl)
     row("Project", dir)
-    row("OpenCode", ocVersion?.let { Style.ok("● ") + it } ?: Style.bad("● unknown"))
+    if ("opencode" in agents) row("OpenCode", ocVersion?.let { Style.ok("● ") + it } ?: Style.bad("● unknown"))
+    if (claude != null) row("Claude", Style.ok("● ") + "Claude Code" + Style.dim("  via npx @agentclientprotocol/claude-agent-acp"))
     row("Key", pin.take(8) + Style.dim("  the app shows this too; they must match"))
     if (host == "0.0.0.0") println("\n  " + Style.bad("Listening on every interface.") + " Prefer Tailscale or a LAN address (--host).")
     if ("link" in opts) println("\n  $link\n  ${png.path}")
@@ -190,23 +195,52 @@ fun main(args: Array<String>) {
                     call.json(PairResponse.serializer(), PairResponse(token, name))
                 }
             }
-            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, listOf("opencode"), dir)) } }
-            get("/sessions") { authed(pairing) { call.jsonList(oc.sessions(call.request.queryParameters["directory"])) } }
+            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, dir)) } }
+            get("/sessions") {
+                authed(pairing) {
+                    val d = call.request.queryParameters["directory"]
+                    val open = if ("opencode" in agents) oc.sessions(d) else emptyList()
+                    // Claude Code's list fails alone if the adapter can't start, so OpenCode's still shows.
+                    val cc = claude?.let { runCatching { it.sessions() }.onFailure { e -> event(Style.bad("●") + " Claude Code: ${e.message}") }.getOrNull() }.orEmpty()
+                        .filter { d == null || it.directory.equals(d, ignoreCase = true) }
+                    call.jsonList((open + cc).sortedByDescending { it.updatedAt })
+                }
+            }
             post("/sessions") {
                 authed(pairing) {
                     val req = call.body(CreateSession.serializer())
-                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), oc.createSession(req.directory ?: dir, req.title))
+                    val s = if (req.agent == ClaudeCode.AGENT) (claude ?: error("Claude Code isn't on this bridge")).create(req.directory ?: dir, req.title)
+                        else oc.createSession(req.directory ?: dir, req.title)
+                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), s)
                 }
             }
             patch("/sessions/{id}") {
                 authed(pairing) {
                     val req = call.body(RenameSession.serializer())
-                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), oc.rename(call.parameters["id"]!!, req.title))
+                    val id = call.parameters["id"]!!
+                    if (claude?.owns(id) == true) { claude.rename(id, req.title); call.respondText("{}", ContentType.Application.Json) }
+                    else call.json(dev.pocketcode.protocol.SessionInfo.serializer(), oc.rename(id, req.title))
                 }
             }
-            delete("/sessions/{id}") { authed(pairing) { oc.delete(call.parameters["id"]!!); call.respondText("{}", ContentType.Application.Json) } }
-            get("/sessions/{id}/history") { authed(pairing) { call.jsonList(oc.history(call.parameters["id"]!!).map { draftEvent(it) }) } }
-            get("/models") { authed(pairing) { call.jsonList(oc.models()) } }
+            delete("/sessions/{id}") {
+                authed(pairing) {
+                    val id = call.parameters["id"]!!
+                    if (claude?.owns(id) == true) claude.delete(id) else oc.delete(id)
+                    call.respondText("{}", ContentType.Application.Json)
+                }
+            }
+            get("/sessions/{id}/history") {
+                authed(pairing) {
+                    val id = call.parameters["id"]!!
+                    call.jsonList((if (claude?.owns(id) == true) claude.history(id) else oc.history(id)).map { draftEvent(it) })
+                }
+            }
+            get("/models") {
+                authed(pairing) {
+                    val open = if ("opencode" in agents) oc.models() else emptyList()
+                    call.jsonList(open + (claude?.let { runCatching { it.models() }.getOrNull() }.orEmpty()))
+                }
+            }
             get("/audit") { authed(pairing) { call.jsonList<AuditEntry>(audit.recent(call.request.queryParameters["limit"]?.toIntOrNull() ?: 200)) } }
             get("/rules") { authed(pairing) { call.jsonList<AllowRule>(rules.all) } }
             post("/rules/remove") { authed(pairing) { rules.remove(call.body(AllowRule.serializer())); call.respondText("{}", ContentType.Application.Json) } }
@@ -272,7 +306,7 @@ fun main(args: Array<String>) {
                 try {
                     for (frame in incoming) {
                         val cmd = (frame as? Frame.Text)?.readText()?.let { runCatching { ProtocolJson.decodeFromString(Command.serializer(), it) }.getOrNull() } ?: continue
-                        runCatching { handle(oc, rules, cmd) }.onFailure {
+                        runCatching { handle(oc, claude, rules, cmd) }.onFailure {
                             push(Event(0, cmd.sessionId, type = EventType.ERROR, ts = now(), data = toData(ErrorData("command_failed", it.message ?: "Command failed", true))))
                         }
                     }
@@ -284,8 +318,14 @@ fun main(args: Array<String>) {
     }.start(wait = true)
 }
 
-private suspend fun handle(oc: OpenCode, rules: Rules, cmd: Command) {
+private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd: Command) {
     val sid = cmd.sessionId ?: error("sessionId missing")
+    if (claude?.owns(sid) == true) return when (cmd.type) {
+        CommandType.PROMPT -> cmd.payload<Prompt>().let { claude.prompt(sid, it.text, it.model, it.files) }
+        CommandType.INTERRUPT -> claude.cancel(sid)
+        CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { claude.reply(it.approvalId, it.decision); Unit }
+        else -> Unit
+    }
     when (cmd.type) {
         CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model, it.agent, it.files) }
         CommandType.INTERRUPT -> oc.abort(sid)

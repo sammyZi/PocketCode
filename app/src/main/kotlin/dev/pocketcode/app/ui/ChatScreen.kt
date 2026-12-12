@@ -142,6 +142,8 @@ fun ChatScreen(
     val sessions by client.sessions.collectAsState()
     val choice = client.modelChoice.collectAsState().value[sessionId]
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
+    // Claude Code runs through the bridge's ACP adapter: chat, approvals, models and to-dos, none of OpenCode's session tools.
+    val claude = sessions.firstOrNull { it.id == sessionId }?.agent == CodingApp.CLAUDE.id
     val online = link == Link.Online
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -176,7 +178,7 @@ fun ChatScreen(
 
     /** The composer speaks TUI: `!cmd` runs in the shell, `/name args` runs a command, anything else is a prompt. */
     fun send(text: String, files: List<Attachment>) = act {
-        if (files.isNotEmpty()) return@act client.prompt(sessionId, text, files)
+        if (files.isNotEmpty() || claude) return@act client.prompt(sessionId, text, files) // Claude Code runs its own /commands
         if (text.startsWith("!")) return@act client.shell(sessionId, text.drop(1).trim())
         if (!text.startsWith("/")) return@act client.prompt(sessionId, text)
         val name = text.drop(1).substringBefore(' ')
@@ -236,17 +238,19 @@ fun ChatScreen(
                                 onClick = { menu = false; onClick() },
                             )
                             Item("To-dos" + if (chat.todos.isEmpty()) "" else " (${chat.todos.count { it.status == "completed" }}/${chat.todos.size})", Lucide.drawable.lucide_ic_list_todo) { sheet = "todos" }
-                            Item("Sub-agents", Lucide.drawable.lucide_ic_bot) {
+                            if (!claude) Item("Sub-agents", Lucide.drawable.lucide_ic_bot) {
                                 sheet = "children"; children = null
                                 act { children = client.children(sessionId) }
                             }
                             Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
-                            Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
-                            Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
-                            Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { sheet = "undo" }
-                            Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { sheet = "redo" }
+                            if (!claude) {
+                                Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
+                                Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
+                                Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { sheet = "undo" }
+                                Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { sheet = "redo" }
+                            }
                             // OpenCode 2's own API has no share links.
-                            if (!client.server.direct) Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
+                            if (!client.server.direct && !claude) Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
                         }
                     }
                 },
@@ -274,8 +278,8 @@ fun ChatScreen(
                     }
                     Composer(
                         model = choice?.let { c -> client.models.value.firstOrNull { it.providerId == c.providerId && it.modelId == c.modelId }?.name ?: c.modelId },
-                        agent = agent ?: agents.firstOrNull()?.name ?: "build",
-                        commands = builtinCommands + commands,
+                        agent = if (claude) null else agent ?: agents.firstOrNull()?.name ?: "build",
+                        commands = if (claude) emptyList() else builtinCommands + commands,
                         enabled = online,
                         busy = chat.busy,
                         onModel = { picking = true },
@@ -293,7 +297,7 @@ fun ChatScreen(
         MessageActions(
             item,
             // OpenCode 2 can't edit or delete messages; only copy and select there.
-            editable = !client.server.direct,
+            editable = !client.server.direct && !claude,
             onDismiss = { held = null },
             onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
             onSelect = { selecting = item; held = null },
@@ -326,7 +330,7 @@ fun ChatScreen(
             sheet = null
         }
     }
-    if (picking) ModelSheet(client, choice, onDismiss = { picking = false }) { ref ->
+    if (picking) ModelSheet(client, choice, claude, onDismiss = { picking = false }) { ref ->
         client.modelChoice.value = client.modelChoice.value.let { if (ref == null) it - sessionId else it + (sessionId to ref) }
         picking = false
     }
@@ -581,7 +585,7 @@ private fun Expandable(modifier: Modifier, label: String, text: String, mono: Bo
 @Composable
 private fun Composer(
     model: String?,
-    agent: String,
+    agent: String?,
     commands: List<OcCommand>,
     enabled: Boolean,
     busy: Boolean,
@@ -660,13 +664,13 @@ private fun Composer(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val agentChip = remember { MutableInteractionSource() }
-            Row(
+            if (agent != null || shell) Row(
                 Modifier.pressScale(agentChip).clip(CircleShape).border(1.dp, if (plan && !shell) PlanYellow else c.outlineVariant, CircleShape)
                     .clickable(interactionSource = agentChip, indication = LocalIndication.current, onClick = onAgent)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = when { shell -> c.tertiary; plan -> PlanYellow; else -> c.onSurfaceVariant }, maxLines = 1)
+                Text(if (shell) "shell" else agent.orEmpty(), fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = when { shell -> c.tertiary; plan -> PlanYellow; else -> c.onSurfaceVariant }, maxLines = 1)
             }
             val chip = remember { MutableInteractionSource() }
             Row(
@@ -721,8 +725,9 @@ private fun Composer(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelSheet(client: BridgeClient, current: ModelRef?, onDismiss: () -> Unit, onPick: (ModelRef?) -> Unit) {
-    val models by client.models.collectAsState()
+private fun ModelSheet(client: BridgeClient, current: ModelRef?, claude: Boolean, onDismiss: () -> Unit, onPick: (ModelRef?) -> Unit) {
+    // Claude Code's models come from the bridge under the "claude" provider; OpenCode's are everything else.
+    val models = client.models.collectAsState().value.filter { (it.providerId == CodingApp.CLAUDE.id) == claude }
     var query by remember { mutableStateOf("") }
     val shown = models.filter { query.isBlank() || it.name.contains(query, true) || it.providerId.contains(query, true) || it.modelId.contains(query, true) }
     // Opens at full height, and the list ends above the keyboard, so searching never hides the results.

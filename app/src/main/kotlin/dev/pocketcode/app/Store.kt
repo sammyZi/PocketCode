@@ -31,6 +31,7 @@ data class Server(val id: String, val name: String, val url: String, val tokenEn
 private val Context.dataStore by preferencesDataStore("pocketcode")
 private val SERVERS = stringPreferencesKey("servers")
 private val THEME = stringPreferencesKey("theme")
+private val APP_FILTER = stringPreferencesKey("sessions.app")
 private val DYNAMIC = booleanPreferencesKey("dynamic")
 private val ONBOARDED = booleanPreferencesKey("onboarded")
 
@@ -68,6 +69,11 @@ class Store(private val context: Context) {
         val k = stringSetPreferencesKey("marks.$kind")
         context.dataStore.edit { p -> p[k] = p[k].orEmpty().let { if (on) it + key else it - key } }
     }
+
+    /** Which app's sessions the Sessions tab shows: "all" or a CodingApp id. Kept across launches. */
+    val appFilter: Flow<String> = context.dataStore.data.map { it[APP_FILTER] ?: "all" }
+
+    suspend fun setAppFilter(id: String) { context.dataStore.edit { it[APP_FILTER] = id } }
 
     private fun decode(s: String?): List<Server> = s?.let { ProtocolJson.decodeFromString<List<Server>>(it) } ?: emptyList()
     private fun encode(list: List<Server>) = ProtocolJson.encodeToString(list)

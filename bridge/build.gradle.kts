@@ -21,6 +21,7 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.jmdns)
     implementation(libs.logback)
+    testImplementation(libs.junit)
 }
 
 /**

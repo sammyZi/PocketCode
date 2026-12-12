@@ -1,0 +1,27 @@
+// A stand-in for the Claude Code ACP adapter: answers the calls PocketCode makes, with fixed updates.
+const rl = require("readline").createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+const update = (u) => send({ method: "session/update", params: { sessionId: "s1", update: u } });
+let promptId = null;
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") send({ id: m.id, result: { protocolVersion: 1 } });
+  else if (m.method === "session/list") send({ id: m.id, result: { sessions: [{ sessionId: "s1", cwd: "/work", title: "Fix tests", updatedAt: "2026-01-02T03:04:05Z" }] } });
+  else if (m.method === "session/load") {
+    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "earlier question" }, messageId: "u0" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "earlier " }, messageId: "a0" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" }, messageId: "a0" });
+    send({ id: m.id, result: { configOptions: [{ id: "model", options: [{ value: "default", name: "Default" }, { value: "haiku", name: "Haiku" }] }] } });
+  } else if (m.method === "session/prompt") {
+    promptId = m.id;
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Need to list files" } });
+    update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute", status: "pending", rawInput: { command: "ls" }, _meta: { claudeCode: { toolName: "Bash" } } });
+    send({ id: "perm-1", method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "t1", kind: "execute", title: "ls" },
+      options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "always", kind: "allow_always", name: "Always" }, { optionId: "no", kind: "reject_once", name: "Deny" }] } });
+  } else if (m.id === "perm-1") {
+    const ok = m.result.outcome.optionId === "yes";
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: ok ? "completed" : "failed", rawOutput: ok ? "a.txt" : "denied" });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Found a.txt" }, messageId: "a1" });
+    send({ id: promptId, result: { stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 7 } } });
+  } else if (m.id !== undefined && m.method) send({ id: m.id, result: {} });
+});

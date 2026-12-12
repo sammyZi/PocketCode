@@ -38,6 +38,8 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -87,6 +89,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     val pinned by app.store.marks("pinned").collectAsState(emptySet())
     val unread by app.store.marks("unread").collectAsState(emptySet())
     val muted by app.store.marks("muted").collectAsState(emptySet())
+    val filter by app.store.appFilter.collectAsState("all")
     val clients = if (serverId == null) all.values.toList() else listOfNotNull(all[serverId])
     if (serverId != null && clients.isEmpty()) return onBack()
     val rows by remember(clients) {
@@ -172,13 +175,37 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     Modifier.widthIn(max = Space.maxContent).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + bottom + 88.dp),
                 ) {
-                    items(rows.sortedByDescending { it.key in pinned }, key = { it.key }) { r ->
+                    // Filter chips by app, once more than one app is on the paired computers. The choice is kept.
+                    val apps = CodingApp.entries.filter { a -> clients.any { a.id in it.apps } || rows.any { it.session.agent == a.id } }
+                    if (apps.size > 1) item(key = "filter") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.m, vertical = Space.xs),
+                            horizontalArrangement = Arrangement.spacedBy(Space.s),
+                        ) {
+                            FilterChip(filter == "all", onClick = { scope.launch { app.store.setAppFilter("all") } }, label = { Text("All") })
+                            apps.forEach { a ->
+                                FilterChip(
+                                    filter == a.id, onClick = { scope.launch { app.store.setAppFilter(a.id) } }, label = { Text(a.label) },
+                                    leadingIcon = { AppMark(a, size = 18.dp) },
+                                )
+                            }
+                        }
+                    }
+                    val shown = if (filter == "all" || apps.none { it.id == filter }) rows else rows.filter { it.session.agent == filter }
+                    if (shown.isEmpty() && rows.isNotEmpty()) item(key = "none") {
+                        Text(
+                            "No ${CodingApp.of(filter).label} sessions yet.", Modifier.padding(Space.l),
+                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(shown.sortedByDescending { it.key in pinned }, key = { it.key }) { r ->
                         val k = r.key
                         fun mark(kind: String, on: Boolean) = scope.launch { app.store.mark(kind, k, on) }
                         SessionRow(
                             r,
                             Marks(k in pinned, k in unread, k in muted),
                             showBridge = serverId == null && clients.size > 1,
+                            showApp = filter == "all" && apps.size > 1,
                             onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
                             modifier = Modifier.animateItem(),
                         ) { action ->
@@ -213,9 +240,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 
     if (creating) {
-        NewSessionDialog(clients, onDismiss = { creating = false }) { c, title, dir ->
+        NewSessionDialog(clients, filter, onDismiss = { creating = false }) { c, title, dir, agent ->
             creating = false
-            act { onOpen(c.server.id, c.create(title, dir).id) }
+            act { onOpen(c.server.id, c.create(title, dir, agent).id) }
         }
     }
     renaming?.let { r ->
@@ -279,7 +306,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
 }
 
 @Composable
-private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
+private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     val s = r.session
@@ -293,6 +320,7 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, onOpen: () -> 
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (marks.unread) Box(Modifier.size(8.dp).background(cs.primary, CircleShape))
+                if (showApp) AppMark(CodingApp.of(s.agent), size = 18.dp)
                 Text(
                     s.title.ifBlank { "Untitled" }, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (marks.unread) FontWeight.SemiBold else null,
@@ -375,8 +403,9 @@ private fun markdown(title: String, chat: ChatState): String = buildString {
 private fun fileName(title: String) = title.ifBlank { "session" }.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().take(60).ifBlank { "session" }
 
 @Composable
-private fun NewSessionDialog(clients: List<BridgeClient>, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String) -> Unit) {
-    var client by remember { mutableStateOf(clients.first()) }
+private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?) -> Unit) {
+    var client by remember { mutableStateOf(clients.firstOrNull { filter in it.apps } ?: clients.first()) }
+    var agent by remember(client) { mutableStateOf(filter.takeIf { it in client.apps } ?: client.apps.first()) }
     var title by remember { mutableStateOf("") }
     var dir by remember(client) { mutableStateOf(client.info?.defaultDirectory.orEmpty()) }
     AlertDialog(
@@ -392,11 +421,23 @@ private fun NewSessionDialog(clients: List<BridgeClient>, onDismiss: () -> Unit,
                         }
                     }
                 }
+                if (client.apps.size > 1) {
+                    Text("App", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    client.apps.forEach { id ->
+                        val a = CodingApp.of(id)
+                        Row(Modifier.fillMaxWidth().clickable { agent = id }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = agent == id, onClick = { agent = id })
+                            AppMark(a)
+                            Spacer(Modifier.width(Space.s))
+                            Text(a.label)
+                        }
+                    }
+                }
                 OutlinedTextField(title, { title = it }, label = { Text("Title (optional)") }, singleLine = true)
                 OutlinedTextField(dir, { dir = it }, label = { Text("Folder on the computer") }, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono))
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(client, title, dir) }) { Text("Start") } },
+        confirmButton = { TextButton(onClick = { onCreate(client, title, dir, agent.takeIf { it != "opencode" }) }) { Text("Start") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
