@@ -77,10 +77,10 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { runCatching { changes = client.ocGet<List<FileStatus>>("file/status", dir).associateBy { it.path } } }
+    LaunchedEffect(Unit) { runCatching { changes = client.ocGet<List<FileStatus>>("file/status", dir).map { it.copy(path = it.path.slashes()) }.associateBy { it.path } } }
     LaunchedEffect(path) {
         nodes = null; error = null
-        runCatching { nodes = client.ocGet<List<FileNode>>("file?path=${enc(path.ifEmpty { "." })}", dir).sortedWith(compareBy({ it.type != "directory" }, { it.name.lowercase() })) }
+        runCatching { nodes = client.ocGet<List<FileNode>>("file?path=${enc(path.ifEmpty { "." })}", dir).map { it.copy(path = it.path.slashes()) }.sortedWith(compareBy({ it.type != "directory" }, { it.name.lowercase() })) }
             .onFailure { error = it.message }
     }
     fun search() = scope.launch {
@@ -259,3 +259,6 @@ private fun symbolKind(k: Int?) = when (k) {
     5 -> "class"; 6 -> "method"; 8 -> "field"; 9 -> "constructor"; 10 -> "enum"; 11 -> "interface"
     12 -> "function"; 13 -> "variable"; 14 -> "constant"; 23 -> "struct"; 26 -> "type"; else -> ""
 }
+
+/** OpenCode on Windows says `android\\.gradle\\`; the app works in `android/.gradle`, which it accepts too. */
+private fun String.slashes() = replace('\\', '/').trimEnd('/')

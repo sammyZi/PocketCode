@@ -170,6 +170,9 @@ fun main(args: Array<String>) {
                 this.host = host
                 this.port = port
             }
+            // HTTP/1.1 only. Over HTTP/2 a request with no body (every GET through /oc/) waited forever for one, so
+            // files, changes, fork, undo and the rest never answered on the phone, which negotiates HTTP/2.
+            enableHttp2 = false
         },
     ) {
         install(WebSockets) {
@@ -233,7 +236,9 @@ fun main(args: Array<String>) {
                         // Not "path": OpenCode routes take a ?path= query parameter, and Ktor merges both into call.parameters.
                         val path = call.pathParameters.getAll("ocPath").orEmpty().joinToString("/")
                         val type = call.request.contentType().takeIf { it != io.ktor.http.ContentType.Any }
-                        val (status, bytes) = oc.proxy(call.request.httpMethod, path, call.request.queryString(), call.receive<ByteArray>(), type)
+                        val hasBody = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { it > 0 } ?: (call.request.headers[HttpHeaders.TransferEncoding] != null)
+                        val body = if (hasBody) call.receive<ByteArray>() else ByteArray(0)
+                        val (status, bytes) = oc.proxy(call.request.httpMethod, path, call.request.queryString(), body, type)
                         call.respondBytes(bytes, io.ktor.http.ContentType.Application.Json, status)
                     }
                 }

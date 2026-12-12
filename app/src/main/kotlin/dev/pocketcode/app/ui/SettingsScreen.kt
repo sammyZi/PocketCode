@@ -213,7 +213,7 @@ private fun ThemeTile(mode: ThemeMode, selected: Boolean, modifier: Modifier, on
         modifier.pressScale(source).selectable(selected, interactionSource = source, indication = null, role = Role.RadioButton, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.fillMaxWidth().aspectRatio(0.82f).clip(shape).border(if (selected) 2.dp else 1.dp, ring, shape)) {
+        Canvas(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(shape).border(if (selected) 2.dp else 1.dp, ring, shape)) {
             when (mode) {
                 ThemeMode.LIGHT -> mock(light = true, accent = c.primary)
                 ThemeMode.DARK -> mock(light = false, accent = c.primary)

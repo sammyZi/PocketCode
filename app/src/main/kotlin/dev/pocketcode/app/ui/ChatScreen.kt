@@ -232,8 +232,8 @@ fun ChatScreen(
                             Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
                             Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
                             Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
-                            Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { act { client.undo(sessionId) } }
-                            Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { act { client.redo(sessionId) } }
+                            Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { sheet = "undo" }
+                            Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { sheet = "redo" }
                             Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
                         }
                     }
@@ -294,6 +294,18 @@ fun ChatScreen(
     selecting?.let { item -> SelectDialog(item.text) { selecting = null } }
     when (sheet) {
         "todos" -> TodoSheet(chat.todos) { sheet = null }
+        "undo" -> Confirm(
+            "Undo the last message?",
+            "Your last message and the agent's reply are removed, and the file changes made since are reverted on the computer. You can redo it until you send something new.",
+            "Undo",
+            onDismiss = { sheet = null },
+        ) { sheet = null; act { client.undo(sessionId); snack.showSnackbar("Undone. Files are back as they were.") } }
+        "redo" -> Confirm(
+            "Redo?",
+            "Brings back the message you undid and re-applies its file changes on the computer.",
+            "Redo",
+            onDismiss = { sheet = null },
+        ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
         "agents" -> AgentSheet(agents, agent) { picked ->
             if (picked != null) client.agentChoice.value += (sessionId to picked)
@@ -476,13 +488,14 @@ private fun Composer(
     val c = MaterialTheme.colorScheme
     val stop = busy && text.isBlank() && files.isEmpty()
     val shell = text.startsWith("!")
+    val plan = agent == "plan"
     val matches = remember(text, commands) {
         if (!text.startsWith("/") || ' ' in text) emptyList()
         else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
     }
     Column(
         Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass()
-            .border(1.dp, (if (shell) c.tertiary else c.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(28.dp)).padding(Space.s),
+            .border(if (plan && !shell) 1.5.dp else 1.dp, when { shell -> c.tertiary; plan -> PlanYellow; else -> c.outlineVariant.copy(alpha = 0.5f) }, RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
         if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->
             val t = "/${cmd.name} "
@@ -535,7 +548,7 @@ private fun Composer(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = if (shell) c.tertiary else c.onSurfaceVariant, maxLines = 1)
+                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = when { shell -> c.tertiary; plan -> PlanYellow; else -> c.onSurfaceVariant }, maxLines = 1)
             }
             Spacer(Modifier.weight(1f))
             val source = remember { MutableInteractionSource() }
@@ -595,7 +608,8 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, onDismiss: () -
 private fun AgentSheet(agents: List<OcAgent>, current: String?, onPick: (String?) -> Unit) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
     Text("Agent", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
     LazyColumn(Modifier.padding(bottom = Space.l)) {
-        items(agents, key = { it.name }) { a ->
+        // Primary agents only (build, plan, ...), like the TUI's Tab; sub-agents are for the agent to call.
+        items(agents.filter { it.mode != "subagent" && !it.hidden }, key = { it.name }) { a ->
             ListItem(
                 headlineContent = { Text(a.name, fontFamily = Mono) },
                 supportingContent = a.description?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
@@ -607,6 +621,18 @@ private fun AgentSheet(agents: List<OcAgent>, current: String?, onPick: (String?
         }
     }
 }
+
+@Composable
+private fun Confirm(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = androidx.compose.material3.AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = { Text(text) },
+    confirmButton = { androidx.compose.material3.TextButton(onClick = onConfirm) { Text(action) } },
+    dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+)
+
+/** Plan mode wears the TUI's yellow (Nord aurora yellow), so it is obvious nothing will be edited. */
+private val PlanYellow = Color(0xFFEBCB8B)
 
 /** Reads a picked file into a `data:` URL. ponytail: whole file in memory, capped at 10 MB; stream it if bigger files matter. */
 private fun readAttachment(context: android.content.Context, uri: android.net.Uri): Attachment? {
