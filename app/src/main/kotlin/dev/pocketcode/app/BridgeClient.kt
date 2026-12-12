@@ -150,7 +150,11 @@ private class PinnedTrust(private val pin: String) : X509TrustManager {
  * One live link to one computer: a PocketCode bridge (REST for session CRUD, a WebSocket for events and commands), or
  * with [Server.direct] OpenCode 2.x itself (its `/api` routes and event stream, translated by [OpenCode2]).
  */
-class BridgeClient(val server: Server, private val scope: CoroutineScope) {
+/** Last session list and info from a computer, kept on the phone so the list shows at launch before the network answers. */
+@kotlinx.serialization.Serializable
+private data class Cached(val info: BridgeInfo? = null, val sessions: List<SessionInfo> = emptyList())
+
+class BridgeClient(val server: Server, private val scope: CoroutineScope, private val cache: java.io.File? = null) {
     private val token = Vault.decrypt(server.tokenEnc)
     private val direct = server.direct
     // ponytail: one OkHttp client per pinned bridge, never closed; idle connections time out on their own.
@@ -167,6 +171,23 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     val agents = MutableStateFlow<List<OcAgent>>(emptyList())
     val events = MutableSharedFlow<Event>(extraBufferCapacity = 64)
     var info: BridgeInfo? = null; private set
+
+    init {
+        cache?.takeIf { it.exists() }?.let { f ->
+            runCatching { ProtocolJson.decodeFromString(Cached.serializer(), f.readText()) }.getOrNull()?.let { info = it.info; sessions.value = it.sessions }
+        }
+    }
+
+    private fun saveCache() {
+        val f = cache ?: return
+        runCatching {
+            f.parentFile?.mkdirs()
+            // Write then rename, so a crash mid-write never leaves half a file to load next launch.
+            val tmp = java.io.File(f.path + ".tmp")
+            tmp.writeText(ProtocolJson.encodeToString(Cached.serializer(), Cached(info, sessions.value)))
+            tmp.renameTo(f) || run { f.delete(); tmp.renameTo(f) }
+        }
+    }
 
     private var socket: DefaultClientWebSocketSession? = null
     private var job: Job? = null
@@ -260,10 +281,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
             val version = api("info").jsonObject.str("version").orEmpty()
             info = BridgeInfo(server.name, version, listOf("opencode"), api("location").jsonObject.str("directory").orEmpty())
             sessions.value = api("session?limit=200&parentID=null").data.jsonArray.map { OpenCode2.session(it.jsonObject) }.sortedByDescending { it.updatedAt }
-            return
+        } else {
+            info = get("/info")
+            sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
         }
-        info = get("/info")
-        sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
+        saveCache()
     }
 
     // ---- session menu (OpenCode 2.x's own API) ----

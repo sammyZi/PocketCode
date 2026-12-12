@@ -42,9 +42,9 @@ class PocketApp : Application() {
         scope.launch {
             store.servers.collect { servers ->
                 clients.update { old ->
-                    old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop() }
+                    old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop(); cacheFor(it.server.id).delete() }
                     servers.associate { s ->
-                        s.id to (old[s.id] ?: BridgeClient(s, scope).also { c ->
+                        s.id to (old[s.id] ?: BridgeClient(s, scope, cacheFor(s.id)).also { c ->
                             c.start()
                             scope.launch { c.events.collect { notify(c, it) } }
                         })
@@ -53,6 +53,8 @@ class PocketApp : Application() {
             }
         }
     }
+
+    private fun cacheFor(serverId: String) = java.io.File(filesDir, "cache/sessions-$serverId.json")
 
     fun connectAll() = clients.value.values.forEach { it.start() }
     fun disconnectAll() = clients.value.values.forEach { it.stop() }
