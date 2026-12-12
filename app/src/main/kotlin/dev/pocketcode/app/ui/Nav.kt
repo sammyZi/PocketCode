@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -117,13 +118,18 @@ private val forwardOut: ExitTransition = slideOutHorizontally(slideSpring) { -it
 private val backIn: EnterTransition = slideInHorizontally(slideSpring) { -it / 6 } + fadeIn()
 private val backOut: ExitTransition = slideOutHorizontally(slideSpring) { it / 3 } + fadeOut()
 
+// Bottom tabs use Material's fade-through: the old tab fades out quickly, then the new one fades in. Switching tabs
+// pops the old one (popUpTo), so its pop transitions must be the same plain fade, not the back-swipe slide.
+private val tabIn: EnterTransition = fadeIn(tween(210, delayMillis = 90))
+private val tabOut: ExitTransition = fadeOut(tween(90))
+
 @Composable
 fun AppNav(pending: MutableStateFlow<Pending?>) {
     val app = LocalContext.current.app
     val prefs by app.store.prefs.collectAsState(initial = null)
     val ready = prefs ?: return // first DataStore read; a blank frame beats flashing onboarding at a returning user
     AnimatedContent(ready.onboarded, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "root") { onboarded ->
-        if (onboarded) Main(pending) else PocketTheme(ThemeMode.DARK, ready.dynamicColor) { OnboardingScreen(onDone = { app.scope.launch { app.store.setOnboarded() } }) }
+        if (onboarded) Main(pending) else PocketTheme(ThemeMode.LIGHT, ready.dynamicColor) { OnboardingScreen(onDone = { app.scope.launch { app.store.setOnboarded() } }) }
     }
 }
 
@@ -161,15 +167,15 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     popEnterTransition = { backIn },
                     popExitTransition = { backOut },
                 ) {
-                    composable<SessionsTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
+                    composable<SessionsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
                         Screen(this, tab = true) { SessionsScreen(null, onBack = {}, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
                     }
-                    composable<BridgesTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
+                    composable<BridgesTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
                         Screen(this, tab = true) {
                             ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) }, onTools = { nav.navigate(ToolsRoute(it)) })
                         }
                     }
-                    composable<SettingsTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
+                    composable<SettingsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
                         Screen(this, tab = true) { SettingsScreen() }
                     }
                     composable<SessionsRoute> {

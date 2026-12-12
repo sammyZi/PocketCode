@@ -138,6 +138,11 @@ fun SettingsScreen() {
                 Item(Lucide.drawable.lucide_ic_info, "Version", version ?: "—")
                 Divider()
                 Item(
+                    Lucide.drawable.lucide_ic_sparkles, "Show the intro again", "The three welcome screens",
+                    Modifier.clickable { app.scope.launch { app.store.setOnboarded(false) } },
+                ) { Trailing(Lucide.drawable.lucide_ic_chevron_right) }
+                Divider()
+                Item(
                     Lucide.drawable.lucide_ic_code_xml, "Source code", "github.com/sammyZi/PocketCode",
                     Modifier.clickable { open(Intent(Intent.ACTION_VIEW, Uri.parse(REPO))) },
                 ) { Trailing(Lucide.drawable.lucide_ic_external_link) }

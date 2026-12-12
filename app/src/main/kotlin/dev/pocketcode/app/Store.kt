@@ -46,7 +46,7 @@ class Store(private val context: Context) {
 
     suspend fun setTheme(mode: ThemeMode) { context.dataStore.edit { it[THEME] = mode.name } }
     suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC] = on } }
-    suspend fun setOnboarded() { context.dataStore.edit { it[ONBOARDED] = true } }
+    suspend fun setOnboarded(done: Boolean = true) { context.dataStore.edit { it[ONBOARDED] = done } }
 
     suspend fun add(server: Server) {
         context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.url == server.url } + server) }

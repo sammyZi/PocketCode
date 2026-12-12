@@ -35,6 +35,7 @@ val jpackage by tasks.registering(Exec::class) {
     val out = layout.buildDirectory.dir("jpackage")
     val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }.map { it.metadata.installationPath }
     val windows = System.getProperty("os.name").startsWith("Windows")
+    val icon = layout.projectDirectory.file("packaging/pocketcode.ico").asFile.path // made by scripts/make_icon.py
     inputs.dir(lib)
     outputs.dir(out)
     doFirst {
@@ -48,6 +49,6 @@ val jpackage by tasks.registering(Exec::class) {
             "--add-modules", "java.base,java.instrument,java.logging,java.management,java.naming,jdk.jfr,jdk.unsupported,jdk.crypto.ec,java.xml",
             "--jlink-options", "--strip-debug --no-man-pages --no-header-files",
         )
-        if (windows) args("--win-console")
+        if (windows) args("--win-console", "--icon", icon)
     }
 }

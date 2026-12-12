@@ -81,7 +81,7 @@ const val VERSION = "0.1.0"
 private val usage = """
     PocketCode bridge $VERSION
 
-    Usage: bridge [options]
+    Usage: pocketcode [options]
       --host <ip>         Address to listen on (default: Tailscale IP, else LAN IP; never 0.0.0.0 unless you pass it)
       --port <n>          Port (default 8787)
       --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Open Doodles "laying" by Pablo Stanley, CC0 (opendoodles.com). Accent layer, tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="1024dp" android:height="768dp"
+    android:viewportWidth="1024" android:viewportHeight="768">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M218,458.457317 L220.613419,491.231707 L270.268371,503.030488 L308.162939,520.073171 L338.217252,546.292683 L352.591054,534.493902 L370.884984,493.853659 L391.792332,489.920732 L467.58147,497.786585 L493.715655,505.652439 L484.56869,550.22561 L475.421725,583 L627,573.823171 L621.773163,497.786585 L590.412141,428.304878 L466.27476,368 L373.498403,379.79878 L308.162939,451.902439 L279.415335,467.634146 L228.453674,465.012195 Z" />
+</vector>

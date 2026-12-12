@@ -1,0 +1,9 @@
+Onboarding illustrations: "laying", "meditating" and "unboxing" from Open Doodles by Pablo Stanley
+https://www.opendoodles.com
+
+Released under CC0 1.0 Universal (public domain dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+They were converted to Android vector drawables (app/src/main/res/drawable/doodle_*), split into an
+ink layer and an accent layer, and are recoloured in code with the Nord palette. Credit is not required
+by CC0; it is given here anyway.
