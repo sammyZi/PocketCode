@@ -182,13 +182,8 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.m, vertical = Space.xs),
                             horizontalArrangement = Arrangement.spacedBy(Space.s),
                         ) {
-                            FilterChip(filter == "all", onClick = { scope.launch { app.store.setAppFilter("all") } }, label = { Text("All") })
-                            apps.forEach { a ->
-                                FilterChip(
-                                    filter == a.id, onClick = { scope.launch { app.store.setAppFilter(a.id) } }, label = { Text(a.label) },
-                                    leadingIcon = { AppMark(a, size = 18.dp) },
-                                )
-                            }
+                            AppChip("All", null, filter == "all") { scope.launch { app.store.setAppFilter("all") } }
+                            apps.forEach { a -> AppChip(a.label, a, filter == a.id) { scope.launch { app.store.setAppFilter(a.id) } } }
                         }
                     }
                     val shown = if (filter == "all" || apps.none { it.id == filter }) rows else rows.filter { it.session.agent == filter }
@@ -204,7 +199,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                         SessionRow(
                             r,
                             Marks(k in pinned, k in unread, k in muted),
-                            showBridge = serverId == null && clients.size > 1,
+                            showBridge = serverId == null && clients.map { it.server.name }.distinct().size > 1,
                             showApp = filter == "all" && apps.size > 1,
                             onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
                             modifier = Modifier.animateItem(),
@@ -305,6 +300,23 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 }
 
+/** A filter chip: filled in the primary color with a check when selected, so the choice reads at a glance. */
+@Composable
+private fun AppChip(label: String, app: CodingApp?, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    FilterChip(
+        selected, onClick,
+        label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else null) },
+        leadingIcon = {
+            if (selected) Icon(painterResource(Lucide.drawable.lucide_ic_check), null, Modifier.size(18.dp))
+            else app?.let { AppMark(it, size = 18.dp) }
+        },
+        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+            selectedContainerColor = cs.primary, selectedLabelColor = cs.onPrimary, selectedLeadingIconColor = cs.onPrimary,
+        ),
+    )
+}
+
 @Composable
 private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
@@ -320,7 +332,7 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (marks.unread) Box(Modifier.size(8.dp).background(cs.primary, CircleShape))
-                if (showApp) AppMark(CodingApp.of(s.agent), size = 18.dp)
+                if (showApp) AppMark(CodingApp.of(s.agent), size = 22.dp)
                 Text(
                     s.title.ifBlank { "Untitled" }, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (marks.unread) FontWeight.SemiBold else null,
@@ -330,13 +342,13 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
             }
         },
         supportingContent = {
-            val where = if (showBridge) "${r.client.server.name} · $folder" else folder
+            val where = if (showBridge) "$folder · ${r.client.server.name}" else folder
             val status = when {
                 pending > 0 -> "Waiting for you · "
                 busy -> "Working · "
                 else -> ""
             }
-            Text("$status$time · $where", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$status$where · $time", maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         leadingContent = if (busy) {
             { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
