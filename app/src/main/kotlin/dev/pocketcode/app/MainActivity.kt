@@ -59,12 +59,12 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Keeps the splash up for a second on a cold start by holding back the first frame (the system splash on Android 12+,
+     * Keeps the splash up for 0.6 s on a cold start by holding back the first frame (the system splash on Android 12+,
      * the splash window background before that), then swaps the background to a plain colour so the logo can't show
      * through later fades.
      */
     private fun holdSplash(cold: Boolean) {
-        val until = android.os.SystemClock.uptimeMillis() + if (cold) 1_000 else 0
+        val until = android.os.SystemClock.uptimeMillis() + if (cold) 600 else 0
         val content = findViewById<android.view.View>(android.R.id.content)
         content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
