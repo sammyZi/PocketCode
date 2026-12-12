@@ -529,22 +529,36 @@ private fun Composer(
             ),
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Agent first at full size, the model name takes what's left (ellipsized), then the buttons: nothing gets pushed off.
+        Row(
+            Modifier.fillMaxWidth().padding(start = Space.xs, top = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val agentChip = remember { MutableInteractionSource() }
+            Row(
+                Modifier.pressScale(agentChip).clip(CircleShape).border(1.dp, if (plan && !shell) PlanYellow else c.outlineVariant, CircleShape)
+                    .clickable(interactionSource = agentChip, indication = LocalIndication.current, onClick = onAgent)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = when { shell -> c.tertiary; plan -> PlanYellow; else -> c.onSurfaceVariant }, maxLines = 1)
+            }
             val chip = remember { MutableInteractionSource() }
             Row(
-                Modifier.pressScale(chip).clip(CircleShape).background(c.secondaryContainer)
+                Modifier.weight(1f, fill = false).pressScale(chip).clip(CircleShape).background(c.secondaryContainer)
                     .clickable(interactionSource = chip, indication = LocalIndication.current, onClick = onModel)
-                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_sparkles), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
                 Text(model ?: "Default model", style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
             }
-            Spacer(Modifier.size(Space.s))
-            IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
+            Spacer(Modifier.weight(0.01f))
+            IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }, modifier = Modifier.size(40.dp)) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_paperclip), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             IconButton(onClick = {
@@ -553,19 +567,9 @@ private fun Composer(
                         .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Tell the agent what to do"))
                 }
-            }) {
+            }, modifier = Modifier.size(40.dp)) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_mic), "Speak", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
-            val agentChip = remember { MutableInteractionSource() }
-            Row(
-                Modifier.pressScale(agentChip).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape)
-                    .clickable(interactionSource = agentChip, indication = LocalIndication.current, onClick = onAgent)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = when { shell -> c.tertiary; plan -> PlanYellow; else -> c.onSurfaceVariant }, maxLines = 1)
-            }
-            Spacer(Modifier.weight(1f))
             val source = remember { MutableInteractionSource() }
             FilledIconButton(
                 enabled = enabled && (stop || text.isNotBlank() || files.isNotEmpty()),

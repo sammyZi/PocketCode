@@ -57,6 +57,7 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -620,26 +621,32 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     companion object {
         /**
-         * Redeems an `opencode pair` code (single use, 5 minutes) at the first of the computer's [urls] the phone can
-         * reach, for a token that OpenCode 2.x then takes as its server password.
+         * Redeems an `opencode pair` code (single use, 5 minutes) for a token that OpenCode 2.x then takes as its server
+         * password. The QR lists every address the computer has (virtual adapters too), so all are probed at once and
+         * the code goes to the first that answers.
          */
         suspend fun pairDirect(urls: List<String>, code: String): Server {
-            var unreachable: Throwable? = null
-            for (base in urls.map { it.trimEnd('/') }) {
-                val res = try {
-                    sharedHttp.get("$base/auth/connect/$code") { header(HttpHeaders.Accept, "application/json") }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (e: Exception) {
-                    unreachable = e; continue // another network interface of the same computer; try the next address
+            val base = kotlinx.coroutines.coroutineScope {
+                val probes = urls.map { it.trimEnd('/') }.map { u ->
+                    async { runCatching { kotlinx.coroutines.withTimeout(4_000) { sharedHttp.get("$u/api/info") } }.getOrNull()?.let { u } }
                 }
-                val token = ProtocolJson.parseToJsonElement(res.text()).jsonObject.str("token") ?: throw IOException("OpenCode sent no token")
-                val name = runCatching {
-                    ProtocolJson.parseToJsonElement(sharedHttp.get("$base/api/info") { header(HttpHeaders.Authorization, basic(token)) }.text()).jsonObject.str("hostname")
-                }.getOrNull() ?: io.ktor.http.Url(base).host
-                return Server(UUID.randomUUID().toString(), name, base, Vault.encrypt(token), direct = true)
-            }
-            throw IOException("Couldn't reach OpenCode at ${urls.joinToString()}: ${unreachable?.message}")
+                // The first probe that reaches OpenCode wins (any answer counts, a 401 too); the rest are cancelled.
+                val pending = probes.toMutableList()
+                var found: String? = null
+                while (found == null && pending.isNotEmpty()) {
+                    val (done, url) = kotlinx.coroutines.selects.select { pending.forEach { p -> p.onAwait { p to it } } }
+                    pending.remove(done)
+                    found = url
+                }
+                pending.forEach { it.cancel() }
+                found
+            } ?: throw IOException("Couldn't reach OpenCode at ${urls.joinToString()}. Is the phone on the same Wi-Fi?")
+            val token = ProtocolJson.parseToJsonElement(sharedHttp.get("$base/auth/connect/$code") { header(HttpHeaders.Accept, "application/json") }.text())
+                .jsonObject.str("token") ?: throw IOException("OpenCode sent no token")
+            val name = runCatching {
+                ProtocolJson.parseToJsonElement(sharedHttp.get("$base/api/info") { header(HttpHeaders.Authorization, basic(token)) }.text()).jsonObject.str("hostname")
+            }.getOrNull() ?: io.ktor.http.Url(base).host
+            return Server(UUID.randomUUID().toString(), name, base, Vault.encrypt(token), direct = true)
         }
 
         /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */

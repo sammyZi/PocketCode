@@ -1,7 +1,5 @@
 package dev.pocketcode.app.ui
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.delay
 import android.content.Context
 import android.net.Uri
@@ -223,25 +221,25 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
         Link.Connecting -> cs.outline
         is Link.Offline -> cs.error
     }
-    // A ping every 2 s while the list is on screen; the last 40 draw the line.
-    var pings by remember { mutableStateOf(List<Long?>(40) { null }) }
+    // A ping every 2 s while the list is on screen.
+    var ms by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(c) {
         while (true) {
-            pings = pings.drop(1) + c.ping()
+            ms = c.ping()
             delay(2_000)
         }
     }
     val host = c.server.url.substringAfter("://").substringBefore('/')
-    Column(modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp)) {
-    Pulse(pings, tint, Modifier.padding(end = Space.s).fillMaxWidth().height(56.dp))
-    Spacer(Modifier.height(Space.s))
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         BridgeTile(dot = tint, label = link.label())
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(c.server.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                pings.last()?.let { Text("$it ms", fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant) }
+                ms?.let { Text("$it ms", fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant) }
             }
             Text(
                 "$host · ${if (isLan(host)) "Local network" else "Internet"} · ${if (c.server.direct) "OpenCode" else "Bridge"}",
@@ -267,7 +265,6 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
             }
         }
     }
-    }
 }
 
 private fun isLan(host: String): Boolean {
@@ -276,33 +273,6 @@ private fun isLan(host: String): Boolean {
     return h.endsWith(".local") || h == "localhost" || (b.size == 4 && (b[0] == 10 || b[0] == 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] in 16..31)))
 }
 
-/**
- * Latency as a dot-matrix pulse: a faint dot grid, and the line through the pings lit in [color] (newest on the right).
- * Heights are relative to the slowest ping shown, so a steady link reads flat and a spike stands out. Gaps = no answer.
- */
-@Composable
-private fun Pulse(pings: List<Long?>, color: Color, modifier: Modifier) {
-    val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-    val panel = MaterialTheme.colorScheme.surfaceContainerLow
-    Canvas(modifier.background(panel, RoundedCornerShape(16.dp))) {
-        val step = 4.dp.toPx()
-        val r = 1.dp.toPx()
-        val cols = (size.width / step).toInt()
-        val rows = (size.height / step).toInt()
-        for (x in 0 until cols) for (y in 0 until rows) drawCircle(grid, r, Offset(step / 2 + x * step, step / 2 + y * step))
-        val top = (pings.filterNotNull().maxOrNull() ?: return@Canvas).coerceAtLeast(1)
-        val n = pings.size - 1
-        for (x in 0 until cols) {
-            val f = x.toFloat() / (cols - 1) * n
-            val a = pings[f.toInt()] ?: continue
-            val b = pings[(f.toInt() + 1).coerceAtMost(n)] ?: a
-            val v = a + (b - a) * (f - f.toInt())
-            val row = ((1 - v / top.toFloat() * 0.8f) * (rows - 1)).toInt().coerceIn(0, rows - 1)
-            val glow = 0.35f + 0.65f * x / cols
-            drawCircle(color.copy(alpha = glow), r * 1.4f, Offset(step / 2 + x * step, step / 2 + row * step))
-        }
-    }
-}
 
 /** A laptop in a rounded tonal tile; [dot] (the connection state) sits on its corner like a badge. */
 @Composable
