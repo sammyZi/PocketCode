@@ -330,7 +330,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
         if (busy || (needsCode && code.length != 6)) return
         busy = true; error = null
         scope.launch {
-            runCatching { if (p.direct) BridgeClient.pairDirect(p.url) else BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
+            runCatching { if (p.direct) BridgeClient.pairDirect(p.urls, p.token) else BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
                 .onSuccess {
                     context.app.store.add(it)
                     ConnectionService.start(context)

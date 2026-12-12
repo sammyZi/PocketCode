@@ -1,5 +1,9 @@
 package dev.pocketcode.app
 
+import dev.pocketcode.protocol.ProtocolJson
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -27,8 +31,8 @@ import kotlinx.coroutines.launch
 /** A notification tap or pairing link the UI still has to act on. */
 sealed interface Pending {
     /** From the bridge QR: its https URL, a one-time token, and the pin of its TLS key. */
-    /** [direct] = an `opencode pair` link to OpenCode 2.x itself; [url] is then the whole link. */
-    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null, val direct: Boolean = false) : Pending
+    /** [direct] = OpenCode 2.x itself, paired with `opencode pair`: [token] is its one-time code, [urls] its addresses. */
+    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null, val direct: Boolean = false, val urls: List<String> = listOf(url)) : Pending
     data class Open(val serverId: String, val sessionId: String) : Pending
 }
 
@@ -104,13 +108,20 @@ class MainActivity : FragmentActivity() {
 }
 
 /**
- * `pocketcode://pair?u=<https bridge url>&t=<one-time token>&p=<key pin>`, as the bridge prints it, or
- * `http(s)://<host>:<port>/auth/connect/<code>`, as `opencode pair` prints it; anything else is null.
+ * `pocketcode://pair?u=<https bridge url>&t=<one-time token>&p=<key pin>`, as the bridge prints it, or from
+ * `opencode pair` its link `http(s)://<host>:<port>/auth/connect/<code>` or its QR `{"code":…,"urls":[…]}`
+ * (every address the computer has on the network); anything else is null.
  */
 fun parsePairLink(text: String?): Pending.Pair? {
-    val parsed = runCatching { Uri.parse(text?.trim()) }.getOrNull() ?: return null
+    val t = text?.trim() ?: return null
+    if (t.startsWith("{")) return runCatching {
+        val o = ProtocolJson.parseToJsonElement(t).jsonObject
+        val urls = o["urls"]!!.jsonArray.map { it.jsonPrimitive.content.trimEnd('/') }.filter { it.startsWith("http://") || it.startsWith("https://") }
+        Pending.Pair(urls.first(), o["code"]!!.jsonPrimitive.content, null, Uri.parse(urls.first()).host, direct = true, urls = urls)
+    }.getOrNull()
+    val parsed = runCatching { Uri.parse(t) }.getOrNull() ?: return null
     if ((parsed.scheme == "http" || parsed.scheme == "https") && parsed.path.orEmpty().contains("/auth/connect/") && parsed.lastPathSegment != "connect") {
-        return Pending.Pair(text!!.trim(), "", null, parsed.host, direct = true)
+        return Pending.Pair(t.substringBefore("/auth/connect/"), parsed.lastPathSegment!!, null, parsed.host, direct = true)
     }
     val uri = parsed.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
     val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("https://") } ?: return null

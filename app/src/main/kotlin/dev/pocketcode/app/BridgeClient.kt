@@ -613,17 +613,26 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     companion object {
         /**
-         * Redeems an `opencode pair` link (`<server>/auth/connect/<code>`, single use, 5 minutes) for a token, which
-         * OpenCode 2.x then takes as its server password.
+         * Redeems an `opencode pair` code (single use, 5 minutes) at the first of the computer's [urls] the phone can
+         * reach, for a token that OpenCode 2.x then takes as its server password.
          */
-        suspend fun pairDirect(link: String): Server {
-            val base = link.substringBefore("/auth/connect/").trimEnd('/')
-            val token = ProtocolJson.parseToJsonElement(sharedHttp.get(link.trim()) { header(HttpHeaders.Accept, "application/json") }.text())
-                .jsonObject.str("token") ?: throw IOException("OpenCode sent no token")
-            val name = runCatching {
-                ProtocolJson.parseToJsonElement(sharedHttp.get("$base/api/info") { header(HttpHeaders.Authorization, basic(token)) }.text()).jsonObject.str("hostname")
-            }.getOrNull() ?: io.ktor.http.Url(base).host
-            return Server(UUID.randomUUID().toString(), name, base, Vault.encrypt(token), direct = true)
+        suspend fun pairDirect(urls: List<String>, code: String): Server {
+            var unreachable: Throwable? = null
+            for (base in urls.map { it.trimEnd('/') }) {
+                val res = try {
+                    sharedHttp.get("$base/auth/connect/$code") { header(HttpHeaders.Accept, "application/json") }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Exception) {
+                    unreachable = e; continue // another network interface of the same computer; try the next address
+                }
+                val token = ProtocolJson.parseToJsonElement(res.text()).jsonObject.str("token") ?: throw IOException("OpenCode sent no token")
+                val name = runCatching {
+                    ProtocolJson.parseToJsonElement(sharedHttp.get("$base/api/info") { header(HttpHeaders.Authorization, basic(token)) }.text()).jsonObject.str("hostname")
+                }.getOrNull() ?: io.ktor.http.Url(base).host
+                return Server(UUID.randomUUID().toString(), name, base, Vault.encrypt(token), direct = true)
+            }
+            throw IOException("Couldn't reach OpenCode at ${urls.joinToString()}: ${unreachable?.message}")
         }
 
         /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */
