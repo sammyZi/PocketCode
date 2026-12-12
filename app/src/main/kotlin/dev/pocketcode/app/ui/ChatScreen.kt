@@ -195,7 +195,7 @@ fun ChatScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.shared("title-$sessionId"))
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (!online) link.label() else if (chat.busy) "Working…" else client.server.name,
                             style = MaterialTheme.typography.labelMedium,
@@ -243,7 +243,7 @@ fun ChatScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .glass()
+                    // No band behind the composer: its own card floats over the messages.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .onSizeChanged { bottomH = with(density) { it.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally,

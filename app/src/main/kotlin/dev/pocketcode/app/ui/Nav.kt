@@ -158,8 +158,8 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
     val haze = rememberHazeState()
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        SharedTransitionLayout(Modifier.fillMaxSize().hazeSource(haze)) {
-            CompositionLocalProvider(LocalShared provides this, LocalHaze provides haze) {
+        Box(Modifier.fillMaxSize().hazeSource(haze)) {
+            CompositionLocalProvider(LocalHaze provides haze) {
                 NavHost(
                     nav,
                     startDestination = SessionsTab,
@@ -169,23 +169,23 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     popExitTransition = { backOut },
                 ) {
                     composable<SessionsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
-                        Screen(this, tab = true) { SessionsScreen(null, onBack = {}, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
+                        Screen(tab = true) { SessionsScreen(null, onBack = {}, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
                     }
                     composable<BridgesTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
-                        Screen(this, tab = true) {
+                        Screen(tab = true) {
                             ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) }, onTools = { nav.navigate(ToolsRoute(it)) })
                         }
                     }
                     composable<SettingsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
-                        Screen(this, tab = true) { SettingsScreen() }
+                        Screen(tab = true) { SettingsScreen() }
                     }
                     composable<SessionsRoute> {
                         val r = it.toRoute<SessionsRoute>()
-                        Screen(this) { SessionsScreen(r.serverId, onBack = nav::popBackStack, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
+                        Screen() { SessionsScreen(r.serverId, onBack = nav::popBackStack, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
                     }
                     composable<ChatRoute> {
                         val r = it.toRoute<ChatRoute>()
-                        Screen(this) {
+                        Screen() {
                             ChatScreen(
                                 r.serverId, r.sessionId,
                                 onBack = nav::popBackStack,
@@ -198,15 +198,15 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     }
                     composable<FilesRoute> {
                         val r = it.toRoute<FilesRoute>()
-                        Screen(this) { FilesScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                        Screen() { FilesScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
                     }
                     composable<TerminalRoute> {
                         val r = it.toRoute<TerminalRoute>()
-                        Screen(this) { TerminalScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                        Screen() { TerminalScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
                     }
                     composable<ToolsRoute> {
                         val serverId = it.toRoute<ToolsRoute>().serverId
-                        Screen(this) {
+                        Screen() {
                             ToolsScreen(
                                 serverId,
                                 onBack = nav::popBackStack,
@@ -218,11 +218,11 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                         }
                     }
                     composable<ApprovalsRoute> {
-                        Screen(this) { ApprovalsScreen(it.toRoute<ApprovalsRoute>().serverId, onBack = nav::popBackStack) }
+                        Screen() { ApprovalsScreen(it.toRoute<ApprovalsRoute>().serverId, onBack = nav::popBackStack) }
                     }
                     composable<DiffRoute> {
                         val r = it.toRoute<DiffRoute>()
-                        Screen(this) { DiffScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                        Screen() { DiffScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
                     }
                 }
             }
@@ -242,8 +242,8 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
 }
 
 @Composable
-private fun Screen(scope: androidx.compose.animation.AnimatedVisibilityScope, tab: Boolean = false, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalNavScope provides scope, LocalBottomInset provides if (tab) BarSpace else 0.dp, LocalHaze provides null) {
+private fun Screen(tab: Boolean = false, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalBottomInset provides if (tab) BarSpace else 0.dp, LocalHaze provides null) {
         content()
     }
 }

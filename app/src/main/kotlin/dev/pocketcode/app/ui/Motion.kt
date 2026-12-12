@@ -48,15 +48,3 @@ fun Modifier.glass(alpha: Float = 0.88f): Modifier {
     return hazeBlur(HazeInput.Sources(haze), HazeBlurStyle { blurRadius(48.dp); noiseFactor(0.05f) }).background(tone.copy(alpha = alpha))
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
-val LocalShared = compositionLocalOf<SharedTransitionScope?> { null }
-val LocalNavScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
-
-/** Morphs an element between screens (for example a session title into the chat's top bar). */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.shared(key: String): Modifier {
-    val shared = LocalShared.current ?: return this
-    val nav = LocalNavScope.current ?: return this
-    return with(shared) { this@shared.sharedBounds(rememberSharedContentState(key), nav) }
-}

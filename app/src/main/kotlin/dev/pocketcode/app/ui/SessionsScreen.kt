@@ -181,7 +181,7 @@ private fun SessionRow(r: Row, showBridge: Boolean, onOpen: () -> Unit, onRename
     ListItem(
         modifier = modifier.clickable(onClick = onOpen),
         headlineContent = {
-            Text(s.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.shared("title-${s.id}"))
+            Text(s.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         supportingContent = {
             val where = if (showBridge) "${r.client.server.name} · $folder" else folder
