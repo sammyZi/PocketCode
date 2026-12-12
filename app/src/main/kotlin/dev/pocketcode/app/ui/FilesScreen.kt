@@ -73,7 +73,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     var changes by remember { mutableStateOf<Map<String, FileStatus>>(emptyMap()) }
     var open by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    var textSearch by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(SearchMode.Names) }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -87,7 +87,15 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         if (query.isBlank()) { hits = null; return@launch }
         hits = null
         runCatching {
-            hits = if (textSearch) {
+            hits = if (mode == SearchMode.Symbols) {
+                client.oc("find/symbol?query=${enc(query)}", directory = dir).jsonArray.take(200).map {
+                    val o = it.jsonObject
+                    val loc = o["location"]?.jsonObject
+                    val line = loc?.get("range")?.jsonObject?.get("start")?.jsonObject?.get("line")?.jsonPrimitive?.content?.toIntOrNull()
+                    Hit(relativeTo(dir, loc?.get("uri")?.jsonPrimitive?.content.orEmpty()), line?.plus(1),
+                        o["name"]?.jsonPrimitive?.content + "  " + symbolKind(o["kind"]?.jsonPrimitive?.content?.toIntOrNull()))
+                }
+            } else if (mode == SearchMode.Text) {
                 client.oc("find?pattern=${enc(query)}", directory = dir).jsonArray.take(200).map {
                     val o = it.jsonObject
                     Hit(
@@ -132,7 +140,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                     Column(Modifier.padding(horizontal = Space.m, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         OutlinedTextField(
                             query, { query = it },
-                            placeholder = { Text(if (textSearch) "Search text in files" else "Find a file by name") },
+                            placeholder = { Text(mode.hint) },
                             leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_search), null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -140,8 +148,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            FilterChip(!textSearch, { textSearch = false; search() }, label = { Text("File names") })
-                            FilterChip(textSearch, { textSearch = true; search() }, label = { Text("Text") })
+                            SearchMode.entries.forEach { m -> FilterChip(mode == m, { mode = m; search() }, label = { Text(m.label) }) }
                         }
                     }
                 }
@@ -232,4 +239,23 @@ private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, pa
             }
         }
     }
+}
+
+private enum class SearchMode(val label: String, val hint: String) {
+    Names("File names", "Find a file by name"),
+    Text("Text", "Search text in files"),
+    Symbols("Symbols", "Find a function, class, …"),
+}
+
+/** `file:///C:/x/y.kt` inside [dir] `C:\\x` → `y.kt`; outside it, the full path. */
+private fun relativeTo(dir: String?, uri: String): String {
+    val abs = (runCatching { java.net.URI(uri).path }.getOrNull() ?: uri).replace('\\', '/').let { if (Regex("^/[A-Za-z]:").containsMatchIn(it)) it.drop(1) else it }
+    val root = dir?.replace('\\', '/')?.trimEnd('/') ?: return abs
+    return if (abs.startsWith("$root/", ignoreCase = true)) abs.substring(root.length + 1) else abs
+}
+
+/** LSP SymbolKind numbers, the common ones. */
+private fun symbolKind(k: Int?) = when (k) {
+    5 -> "class"; 6 -> "method"; 8 -> "field"; 9 -> "constructor"; 10 -> "enum"; 11 -> "interface"
+    12 -> "function"; 13 -> "variable"; 14 -> "constant"; 23 -> "struct"; 26 -> "type"; else -> ""
 }

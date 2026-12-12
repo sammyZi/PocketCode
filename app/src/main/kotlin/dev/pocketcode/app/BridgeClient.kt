@@ -24,6 +24,8 @@ import dev.pocketcode.protocol.payload
 import dev.pocketcode.protocol.toData
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.pingInterval
@@ -89,6 +91,7 @@ sealed interface Link {
 
 val sharedHttp = HttpClient(OkHttp) {
     install(WebSockets) { pingInterval = 15.seconds } // a failed ping closes half-open sockets
+    install(HttpTimeout) // only for calls that ask for a longer wait, see BridgeClient.oc
     engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS) } }
 }
 
@@ -102,6 +105,7 @@ fun httpFor(pin: String?): HttpClient {
     val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     return HttpClient(OkHttp) {
         install(WebSockets) { pingInterval = 15.seconds }
+        install(HttpTimeout)
         engine {
             config {
                 connectTimeout(10, TimeUnit.SECONDS)
@@ -242,11 +246,13 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     /**
      * Any OpenCode route, through the bridge's authenticated passthrough (`/oc/...`).
      * [path] may carry its own query string; [directory] picks the OpenCode project.
+     * [waitMs] is for calls OpenCode holds open on purpose, like waiting for a sign-in to finish.
      */
-    suspend fun oc(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): JsonElement {
+    suspend fun oc(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null, waitMs: Long? = null): JsonElement {
         val t = http.request(server.url + "/oc/" + path.trimStart('/')) {
             this.method = method
             auth()
+            if (waitMs != null) timeout { requestTimeoutMillis = waitMs; socketTimeoutMillis = waitMs }
             if (directory != null) parameter("directory", directory)
             if (body != null) json(body.toString())
         }.text()
@@ -394,6 +400,22 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     private suspend fun DefaultClientWebSocketSession.send(cmd: Command) =
         outgoing.send(Frame.Text(ProtocolJson.encodeToString(Command.serializer(), cmd)))
+
+    /** OpenCode's config files (project and global) as text: `[{path, global, text}]`. */
+    suspend fun configFiles(directory: String?): List<JsonObject> =
+        ProtocolJson.decodeFromString(http.get(server.url + "/config-files") { auth(); directory?.let { parameter("directory", it) } }.text())
+
+    suspend fun saveConfigFile(directory: String?, path: String, text: String) {
+        http.post(server.url + "/config-files") {
+            auth(); directory?.let { parameter("directory", it) }
+            json(buildJsonObject { put("path", path); put("global", false); put("text", text) }.toString())
+        }.text()
+    }
+
+    /** Opens a web page in the computer's browser, for sign-ins that must finish where OpenCode runs. */
+    suspend fun openOnComputer(url: String) {
+        http.post(server.url + "/open") { auth(); json(buildJsonObject { put("url", url) }.toString()) }.text()
+    }
 
     private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, "Bearer $token")
 

@@ -54,3 +54,17 @@ fun reachableAddress(): String? {
         ?.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress }?.let { return it.hostAddress }
     return v4.firstOrNull { it.isSiteLocalAddress }?.hostAddress
 }
+
+/**
+ * Opens [url] in this computer's default browser. Some OAuth sign-ins redirect to a callback server
+ * that OpenCode runs on localhost, so they have to finish here rather than on the phone.
+ */
+fun openInBrowser(url: String) {
+    val os = System.getProperty("os.name").lowercase()
+    val cmd = when {
+        "win" in os -> listOf("rundll32", "url.dll,FileProtocolHandler", url) // no shell, so & in the URL is safe
+        "mac" in os -> listOf("open", url)
+        else -> listOf("xdg-open", url)
+    }
+    ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+}

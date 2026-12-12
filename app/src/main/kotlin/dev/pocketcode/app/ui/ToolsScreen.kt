@@ -49,7 +49,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import dev.pocketcode.app.sharedHttp
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -57,32 +61,40 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-private val pretty = Json { prettyPrint = true }
-private fun JsonElement?.s(key: String): String? = (this as? JsonObject)?.get(key)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
-
 /** A row in the tools list: name, detail, an optional status word and action. */
 private data class ToolEntry(val title: String, val detail: String? = null, val status: String? = null, val good: Boolean = true, val toggle: Boolean? = null, val onClick: (() -> Unit)? = null)
 
+/** A yes/no question before something with side effects on the computer. */
+private data class Ask(val title: String, val text: String, val confirm: String, val action: suspend () -> Unit)
+
 /**
- * Everything around the chat that OpenCode exposes: health and paths, providers and keys, MCP servers,
- * LSP and formatters, skills, projects and worktrees, and the merged config.
+ * Everything around the chat that OpenCode exposes: health and paths, providers and sign-in, MCP servers,
+ * LSP and formatters, skills, projects and worktrees, config, maintenance and the TUI.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit, onTerminal: (String) -> Unit) {
+fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit, onTerminal: (String) -> Unit, onChanges: (String) -> Unit, onSession: (String) -> Unit) {
     val client = LocalContext.current.app.clients.collectAsState().value[serverId] ?: return onBack()
     val dir = client.info?.defaultDirectory
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<Map<String, JsonElement?>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
-    var keyFor by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var showConfig by remember { mutableStateOf(false) }
+    var provider by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var addMcp by remember { mutableStateOf(false) }
+    var mcpAuth by remember { mutableStateOf<String?>(null) }
+    var config by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf<Ask?>(null) }
+    var newWorktree by remember { mutableStateOf(false) }
+    var worktree by remember { mutableStateOf<String?>(null) }
+    var upgradeTo by remember { mutableStateOf<String?>(null) } // "" = latest version unknown, ask for one
+    var tui by remember { mutableStateOf(false) }
 
     suspend fun load() = coroutineScope {
-        val routes = listOf("global/health", "path", "provider", "mcp", "lsp", "formatter", "skill", "project", "experimental/worktree", "config", "vcs")
+        val routes = listOf("global/health", "path", "provider", "mcp", "lsp", "formatter", "skill", "project", "experimental/worktree", "vcs")
         data = routes.map { r -> r to async { runCatching { client.oc(r, directory = dir) }.getOrNull() } }.associate { (r, d) -> r to d.await() }
     }
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block(); load() }.onFailure { error = it.message } }
+    fun startIn(directory: String) = scope.launch { runCatching { onSession(client.create(null, directory).id) }.onFailure { error = it.message } }
     LaunchedEffect(Unit) { load() }
 
     val sections: List<Pair<String, List<ToolEntry>>> = remember(data) {
@@ -93,40 +105,62 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         val connected = providers?.get("connected")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().toSet()
         listOf(
             "Server" to listOfNotNull(
-                ToolEntry("OpenCode", health.s("version")?.let { "v$it" }, if (health != null) "healthy" else "unreachable", health != null),
-                path.s("directory")?.let { ToolEntry("Project", it) },
-                vcs.s("branch")?.let { ToolEntry("Git branch", it) },
-                path.s("config")?.let { ToolEntry("Config folder", it) },
+                ToolEntry("OpenCode", health.str("version")?.let { "v$it" }, if (health != null) "healthy" else "unreachable", health != null),
+                path.str("directory")?.let { ToolEntry("Project", it) },
+                vcs.str("branch")?.let { ToolEntry("Git branch", it) },
+                vcs.str("branch")?.let { ToolEntry("Uncommitted changes", "Diff of the working tree, or apply a patch", onClick = { onChanges(serverId) }) },
+                path.str("config")?.let { ToolEntry("Config folder", it) },
                 ToolEntry("Browse files", dir, onClick = { onFiles(serverId) }),
                 ToolEntry("Open a terminal", dir, onClick = { onTerminal(serverId) }),
             ),
             "Providers" to providers?.get("all")?.jsonArray.orEmpty().map { it.jsonObject }
-                .sortedWith(compareBy({ it.s("id") !in connected }, { it.s("name") }))
+                .sortedWith(compareBy({ it.str("id") !in connected }, { it.str("name") }))
                 .map { p ->
-                    val id = p.s("id").orEmpty()
+                    val id = p.str("id").orEmpty()
                     val on = id in connected
-                    ToolEntry(p.s("name") ?: id, "${p["models"]?.jsonObject?.size ?: 0} models", if (on) "connected" else "add key", on,
-                        onClick = { keyFor = id to (p.s("name") ?: id) })
+                    ToolEntry(p.str("name") ?: id, "${p["models"]?.jsonObject?.size ?: 0} models", if (on) "connected" else "connect", on,
+                        onClick = { provider = id to (p.str("name") ?: id) })
                 },
             "MCP servers" to (data["mcp"] as? JsonObject).orEmpty().map { (name, st) ->
-                val status = st.s("status") ?: "unknown"
-                ToolEntry(name, st.s("error"), status, status == "connected", toggle = status == "connected", onClick = {
-                    act { client.oc("mcp/$name/${if (status == "connected") "disconnect" else "connect"}", HttpMethod.Post, directory = dir) }
-                })
+                when (val status = st.str("status") ?: "unknown") {
+                    "connected", "disabled" -> ToolEntry(name, null, status, status == "connected", toggle = status == "connected", onClick = {
+                        act { client.oc("mcp/$name/${if (status == "connected") "disconnect" else "connect"}", HttpMethod.Post, directory = dir) }
+                    })
+                    "needs_auth" -> ToolEntry(name, "Needs you to sign in", "sign in", false, onClick = { mcpAuth = name })
+                    else -> ToolEntry(name, st.str("error"), status.replace('_', ' '), false, onClick = {
+                        act { client.oc("mcp/$name/connect", HttpMethod.Post, directory = dir) }
+                    })
+                }
+            } + ToolEntry("Add MCP server", "A local command or a remote URL", onClick = { addMcp = true }),
+            "Language servers" to (data["lsp"] as? JsonArray).orEmpty().map { l ->
+                ToolEntry(l.str("name") ?: l.str("id").orEmpty(), l.str("root"), l.str("status"), l.str("status") == "connected")
             },
-            "Language servers" to (data["lsp"] as? kotlinx.serialization.json.JsonArray).orEmpty().map { l ->
-                ToolEntry(l.s("name") ?: l.s("id").orEmpty(), l.s("root"), l.s("status"), l.s("status") == "connected")
+            "Formatters" to (data["formatter"] as? JsonArray).orEmpty().map { f ->
+                val on = f.str("enabled") == "true"
+                ToolEntry(f.str("name").orEmpty(), f.jsonObject["extensions"]?.jsonArray?.joinToString(" ") { it.jsonPrimitive.content }, if (on) "on" else "off", on)
             },
-            "Formatters" to (data["formatter"] as? kotlinx.serialization.json.JsonArray).orEmpty().map { f ->
-                val on = f.s("enabled") == "true"
-                ToolEntry(f.s("name").orEmpty(), f.jsonObject["extensions"]?.jsonArray?.joinToString(" ") { it.jsonPrimitive.content }, if (on) "on" else "off", on)
+            "Skills" to (data["skill"] as? JsonArray).orEmpty().map { ToolEntry(it.str("name").orEmpty(), it.str("description")) },
+            "Projects" to (data["project"] as? JsonArray).orEmpty().mapNotNull { p ->
+                val root = p.str("worktree") ?: return@mapNotNull null
+                ToolEntry(p.str("name") ?: root.substringAfterLast('/').substringAfterLast('\\'), root, "new session", onClick = { startIn(root) })
             },
-            "Skills" to (data["skill"] as? kotlinx.serialization.json.JsonArray).orEmpty().map { ToolEntry(it.s("name").orEmpty(), it.s("description")) },
-            "Projects" to (data["project"] as? kotlinx.serialization.json.JsonArray).orEmpty().map {
-                ToolEntry(it.s("name") ?: it.s("worktree").orEmpty().substringAfterLast('/').substringAfterLast('\\'), it.s("worktree"))
-            },
-            "Worktrees" to (data["experimental/worktree"] as? kotlinx.serialization.json.JsonArray).orEmpty().map { ToolEntry(it.jsonPrimitive.content) },
-            "Config" to listOf(ToolEntry("Merged config (opencode.json)", "Global and project settings, read-only here", onClick = { showConfig = true })),
+            "Worktrees" to (data["experimental/worktree"] as? JsonArray).orEmpty().map { w ->
+                val d = w.jsonPrimitive.content
+                ToolEntry(d.substringAfterLast('/').substringAfterLast('\\'), d, onClick = { worktree = d })
+            } + listOfNotNull(vcs.str("branch")?.let { ToolEntry("New worktree", "A separate checkout on its own branch, for a parallel session", onClick = { newWorktree = true }) }),
+            "Config" to listOf(ToolEntry("Edit config", "opencode.json for this project and for all projects", onClick = { config = true })),
+            "Maintenance" to listOf(
+                ToolEntry("Upgrade OpenCode", health.str("version")?.let { "Installed: v$it" }, onClick = {
+                    scope.launch { upgradeTo = runCatching { latestOpenCode() }.getOrNull() ?: "" }
+                }),
+                ToolEntry("Reload this project", "Restarts OpenCode's state for this folder (LSPs, MCP, config)", onClick = {
+                    ask = Ask("Reload this project?", "Running sessions in this folder stop.", "Reload") { client.oc("instance/dispose", HttpMethod.Post, directory = dir) }
+                }),
+                ToolEntry("Reload all projects", "Same, for every folder OpenCode has open", onClick = {
+                    ask = Ask("Reload all projects?", "Every running session stops.", "Reload all") { client.oc("global/dispose", HttpMethod.Post, directory = dir) }
+                }),
+                ToolEntry("Send to the TUI", "Type into an OpenCode TUI attached to this server", onClick = { tui = true }),
+            ),
         ).filter { it.second.isNotEmpty() }
     }
 
@@ -154,12 +188,57 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         }
     }
 
-    keyFor?.let { (id, name) -> KeyDialog(name, onDismiss = { keyFor = null }) { key ->
-        keyFor = null
-        act { client.oc("auth/$id", HttpMethod.Put, buildJsonObject { put("type", "api"); put("key", key) }, dir) }
-    } }
-    if (showConfig) ConfigDialog(data["config"]) { showConfig = false }
+    provider?.let { (id, name) -> ProviderDialog(client, dir, id, name, onDismiss = { provider = null }) { provider = null; act { } } }
+    if (addMcp) AddMcpDialog(onDismiss = { addMcp = false }) { name, cfg ->
+        addMcp = false
+        act { client.oc("mcp", HttpMethod.Post, buildJsonObject { put("name", name); put("config", cfg) }, dir) }
+    }
+    mcpAuth?.let { name -> McpAuthDialog(client, dir, name, onDismiss = { mcpAuth = null; act { } }) { mcpAuth = null; act { } } }
+    if (config) ConfigEditor(client, dir) { config = false; act { } }
+    if (tui) TuiDialog(client, dir) { tui = false }
+    if (newWorktree) PromptDialog("New worktree", "Name (also the branch)", "Create and start a session", onDismiss = { newWorktree = false }) { name ->
+        newWorktree = false
+        scope.launch {
+            runCatching {
+                val w = client.oc("experimental/worktree", HttpMethod.Post, buildJsonObject { put("name", name.trim()) }, dir, waitMs = 120_000L)
+                onSession(client.create(null, w.str("directory")!!).id)
+            }.onFailure { error = it.message }
+        }
+    }
+    worktree?.let { d ->
+        AlertDialog(
+            onDismissRequest = { worktree = null },
+            title = { Text(d.substringAfterLast('/').substringAfterLast('\\')) },
+            text = { Text(d, fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = { worktree = null; startIn(d) }) { Text("Start a session here") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    worktree = null
+                    ask = Ask("Remove this worktree?", "Deletes the folder $d and its uncommitted changes. The branch stays.", "Remove") {
+                        client.oc("experimental/worktree", HttpMethod.Delete, buildJsonObject { put("directory", d) }, dir)
+                    }
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+    upgradeTo?.let { v ->
+        val run: (String) -> Unit = { target ->
+            upgradeTo = null
+            act {
+                val r = client.oc("global/upgrade", HttpMethod.Post, buildJsonObject { put("target", target.trim().removePrefix("v")) }, dir, waitMs = 10 * 60_000L)
+                check(r.str("success") == "true") { r.str("error") ?: "Upgrade failed" }
+                error = "Upgraded to v${r.str("version")}. Restart the bridge to use it."
+            }
+        }
+        if (v.isEmpty()) PromptDialog("Upgrade OpenCode", "Version, like 1.20.0", "Upgrade", onDismiss = { upgradeTo = null }, onOk = run)
+        else ConfirmDialog("Upgrade OpenCode to v$v?", "Installs it on the computer the same way OpenCode was installed. Running sessions may stop.", "Upgrade", { upgradeTo = null }) { run(v) }
+    }
+    ask?.let { a -> ConfirmDialog(a.title, a.text, a.confirm, { ask = null }) { ask = null; act(a.action) } }
 }
+
+/** The newest OpenCode release, from npm (where every install method gets its version from). */
+private suspend fun latestOpenCode(): String? =
+    Json.parseToJsonElement(sharedHttp.get("https://registry.npmjs.org/opencode-ai/latest").bodyAsText()).str("version")
 
 @Composable
 private fun ToolRow(r: ToolEntry) {
@@ -177,36 +256,3 @@ private fun ToolRow(r: ToolEntry) {
         modifier = if (r.onClick != null && r.toggle == null) Modifier.clickable(onClick = r.onClick) else Modifier,
     )
 }
-
-@Composable
-private fun KeyDialog(provider: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var key by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("API key for $provider") },
-        text = {
-            OutlinedTextField(key, { key = it.trim() }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                placeholder = { Text("Paste the key") }, modifier = Modifier.fillMaxWidth())
-        },
-        confirmButton = { TextButton(enabled = key.isNotEmpty(), onClick = { onSave(key) }) { Text("Save on computer") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun ConfigDialog(config: JsonElement?, onDismiss: () -> Unit) = AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Config") },
-    text = {
-        SelectionContainer {
-            Text(
-                config?.let { pretty.encodeToString(JsonElement.serializer(), it) } ?: "Couldn't load the config.",
-                fontFamily = Mono,
-                style = MaterialTheme.typography.bodySmall,
-                softWrap = false,
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            )
-        }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-)

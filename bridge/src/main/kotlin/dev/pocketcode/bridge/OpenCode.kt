@@ -26,6 +26,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.delete
 import io.ktor.client.request.request
 import io.ktor.client.statement.readRawBytes
@@ -48,6 +49,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -99,11 +101,25 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
 
     suspend fun version(): String? = runCatching { json(http.get("global/health")).jsonObject.str("version") }.getOrNull()
 
-    suspend fun sessions(directory: String): List<SessionInfo> =
-        json(http.get("session") { parameter("directory", directory) }).jsonArray
-            .map { it.jsonObject }
-            .filter { it.str("parentID") == null && it.obj("time")?.obj("archived") == null } // hide sub-agent sessions
+    /**
+     * OpenCode keeps sessions per project and looks them up in the project named by `?directory=`
+     * (its own folder when absent), so every session call carries the session's project folder.
+     */
+    private val dirs = ConcurrentHashMap<String, String>()
+
+    private fun HttpRequestBuilder.project(sessionId: String?) {
+        sessionId?.let(dirs::get)?.let { parameter("directory", it) }
+    }
+
+    /** Sessions in [directory], or in every project OpenCode knows when it's null. Sub-agent and archived ones are hidden. */
+    suspend fun sessions(directory: String?): List<SessionInfo> {
+        val list = if (directory != null) json(http.get("session") { parameter("directory", directory) })
+        else json(http.get("experimental/session") { parameter("roots", true); parameter("limit", 300) })
+        return list.jsonArray.map { it.jsonObject }
+            .onEach { s -> s.str("id")?.let { id -> s.str("directory")?.let { dirs[id] = it } } }
+            .filter { it.str("parentID") == null && it["time"]?.jsonObject?.get("archived").let { a -> a == null || a is JsonNull } }
             .map(::sessionInfo)
+    }
 
     suspend fun createSession(directory: String, title: String?): SessionInfo =
         sessionInfo(
@@ -123,13 +139,14 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                     )
                 },
             ).jsonObject,
-        )
+        ).also { dirs[it.id] = directory }
 
     suspend fun rename(id: String, title: String): SessionInfo =
-        sessionInfo(json(http.patch("session/$id") { jsonBody(buildJsonObject { put("title", title) }) }).jsonObject)
+        sessionInfo(json(http.patch("session/$id") {
+            project(id); jsonBody(buildJsonObject { put("title", title) }) }).jsonObject)
 
     suspend fun delete(id: String) {
-        check(http.delete("session/$id").status.isSuccess()) { "delete failed" }
+        check(http.delete("session/$id") { project(id) }.status.isSuccess()) { "delete failed" }
     }
 
     suspend fun prompt(id: String, text: String, model: ModelRef?, agent: String? = null, files: List<Attachment> = emptyList()) {
@@ -141,21 +158,21 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
             if (model != null) putJsonObject("model") { put("providerID", model.providerId); put("modelID", model.modelId) }
             if (agent != null) put("agent", agent)
         }
-        val res = http.post("session/$id/prompt_async") { jsonBody(body) }
+        val res = http.post("session/$id/prompt_async") { project(id); jsonBody(body) }
         check(res.status.isSuccess()) { "prompt failed: ${res.status} ${res.bodyAsText().take(300)}" }
     }
 
     suspend fun abort(id: String) {
-        http.post("session/$id/abort")
+        http.post("session/$id/abort") { project(id) }
     }
 
     suspend fun reply(approvalId: String, decision: String, source: String = "phone") {
         answeredBy[approvalId] = source
-        val res = http.post("permission/$approvalId/reply") { jsonBody(buildJsonObject { put("reply", decision) }) }
+        val res = http.post("permission/$approvalId/reply") { asks[approvalId]?.directory?.let { parameter("directory", it) }; jsonBody(buildJsonObject { put("reply", decision) }) }
         check(res.status.isSuccess()) { "reply failed: ${res.status}" }
     }
 
-    suspend fun sessionDirectory(id: String): String? = json(http.get("session/$id")).jsonObject.str("directory")
+    suspend fun sessionDirectory(id: String): String? = dirs[id] ?: json(http.get("session/$id")).jsonObject.str("directory")
 
     suspend fun models(): List<ModelInfo> {
         val providers = json(http.get("config/providers")).jsonObject["providers"]?.jsonArray ?: return emptyList()
@@ -170,13 +187,13 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
 
     /** Past messages plus still-pending approvals for one session, as unified drafts. */
     suspend fun history(id: String): List<Draft> {
-        val messages = json(http.get("session/$id/message")).jsonArray.flatMap { m ->
+        val messages = json(http.get("session/$id/message") { project(id) }).jsonArray.flatMap { m ->
             val info = m.jsonObject.obj("info") ?: return@flatMap emptyList()
             val parts = m.jsonObject["parts"]?.jsonArray.orEmpty().map { it.jsonObject }
             roles[info.str("id") ?: ""] = info.str("role") ?: "assistant"
             parts.mapNotNull { part(id, it) } + listOfNotNull(messageUpdated(id, info, history = true))
         }
-        val pending = json(http.get("permission")).jsonArray.map { it.jsonObject }
+        val pending = json(http.get("permission") { project(id) }).jsonArray.map { it.jsonObject }
             .filter { it.str("sessionID") == id }
             .map(::permissionAsked)
         val diff = runCatching { diff(id) }.getOrNull()
@@ -184,7 +201,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
     }
 
     suspend fun diff(id: String): Draft? {
-        val files = json(http.get("session/$id/diff")).jsonArray.map { it.jsonObject }
+        val files = json(http.get("session/$id/diff") { project(id) }).jsonArray.map { it.jsonObject }
         if (files.isEmpty()) return null
         return diffDraft(id, files)
     }
@@ -202,6 +219,8 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                         val raw = frame.data ?: return@collect
                         val frameJson = runCatching { ProtocolJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@collect
                         val payload = frameJson.obj("payload") ?: return@collect
+                        // Learn each session's project from the stream, so new sessions route right too.
+                        frameJson.str("directory")?.let { d -> payload.obj("properties")?.str("sessionID")?.let { dirs[it] = d } }
                         map(payload, frameJson.str("directory")).forEach { emit(it) }
                     }
                 }

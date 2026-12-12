@@ -198,12 +198,15 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                         Screen(this) { TerminalScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
                     }
                     composable<ToolsRoute> {
+                        val serverId = it.toRoute<ToolsRoute>().serverId
                         Screen(this) {
                             ToolsScreen(
-                                it.toRoute<ToolsRoute>().serverId,
+                                serverId,
                                 onBack = nav::popBackStack,
                                 onFiles = { s -> nav.navigate(FilesRoute(s, null)) },
                                 onTerminal = { s -> nav.navigate(TerminalRoute(s, null)) },
+                                onChanges = { s -> nav.navigate(DiffRoute(s, "")) },
+                                onSession = { sid -> nav.navigate(ChatRoute(serverId, sid)) },
                             )
                         }
                     }

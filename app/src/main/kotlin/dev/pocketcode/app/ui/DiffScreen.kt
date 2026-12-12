@@ -46,27 +46,61 @@ import dev.pocketcode.app.LineKind
 import dev.pocketcode.app.app
 import dev.pocketcode.app.parseDiff
 import dev.pocketcode.protocol.FileDiff
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import io.ktor.http.HttpMethod
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+/** A session's changes, or with an empty [sessionId] the project's uncommitted git changes (with patch apply). */
 fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     val client = LocalContext.current.app.clients.collectAsState().value[serverId] ?: return onBack()
-    val diff = client.chats.collectAsState().value[sessionId]?.diff.orEmpty()
+    val git = sessionId.isEmpty()
+    val session = client.chats.collectAsState().value[sessionId]?.diff.orEmpty()
+    var working by remember { mutableStateOf<List<FileDiff>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    suspend fun load() {
+        working = client.oc("vcs/diff?mode=git", directory = client.info?.defaultDirectory).jsonArray.map { it.jsonObject }.map {
+            FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
+        }
+    }
+    if (git) LaunchedEffect(Unit) { runCatching { load() }.onFailure { error = it.message } }
+    val diff = if (git) working.orEmpty() else session
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Changed files") },
+                title = { Text(if (git) "Uncommitted changes" else "Changed files") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                actions = { if (git) TextButton(onClick = { applying = true }) { Text("Apply patch") } },
             )
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
-            if (diff.isEmpty()) {
-                Text("The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            error?.let { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) }
+            if (diff.isEmpty() && error == null && (!git || working != null)) {
+                Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 items(diff, key = { it.path }) { FileCard(it, expandedByDefault = diff.size == 1) }
             }
+        }
+    }
+    if (applying) PromptDialog("Apply a patch", "Paste a unified diff (git apply format)", "Apply", mono = true, onDismiss = { applying = false }) { patch ->
+        applying = false
+        scope.launch {
+            runCatching {
+                val r = client.oc("vcs/apply", HttpMethod.Post, buildJsonObject { put("patch", patch) }, client.info?.defaultDirectory)
+                check(r.jsonObject.str("applied") == "true") { "The patch didn't apply cleanly." }
+                load()
+            }.onFailure { error = it.message }
         }
     }
 }

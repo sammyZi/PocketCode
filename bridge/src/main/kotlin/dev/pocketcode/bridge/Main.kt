@@ -61,6 +61,8 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
@@ -175,7 +177,7 @@ fun main(args: Array<String>) {
                 }
             }
             get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, listOf("opencode"), dir)) } }
-            get("/sessions") { authed(pairing) { call.jsonList(oc.sessions(call.request.queryParameters["directory"] ?: dir)) } }
+            get("/sessions") { authed(pairing) { call.jsonList(oc.sessions(call.request.queryParameters["directory"])) } }
             post("/sessions") {
                 authed(pairing) {
                     val req = call.body(CreateSession.serializer())
@@ -194,6 +196,24 @@ fun main(args: Array<String>) {
             get("/audit") { authed(pairing) { call.jsonList<AuditEntry>(audit.recent(call.request.queryParameters["limit"]?.toIntOrNull() ?: 200)) } }
             get("/rules") { authed(pairing) { call.jsonList<AllowRule>(rules.all) } }
             post("/rules/remove") { authed(pairing) { rules.remove(call.body(AllowRule.serializer())); call.respondText("{}", ContentType.Application.Json) } }
+
+            get("/config-files") { authed(pairing) { call.jsonList(ConfigFiles.list(call.request.queryParameters["directory"] ?: dir)) } }
+            post("/config-files") {
+                authed(pairing) {
+                    val f = call.body(ConfigFile.serializer())
+                    runCatching { ConfigFiles.write(call.request.queryParameters["directory"] ?: dir, f.path, f.text) }
+                        .onSuccess { call.respondText("{}", ContentType.Application.Json) }
+                        .onFailure { call.respondText(it.message ?: "Couldn't save", status = HttpStatusCode.BadRequest) }
+                }
+            }
+            post("/open") {
+                authed(pairing) {
+                    val url = call.body(JsonObject.serializer())["url"]?.jsonPrimitive?.content.orEmpty()
+                    if (!url.startsWith("https://") && !url.startsWith("http://")) return@authed call.respondText("Only web links", status = HttpStatusCode.BadRequest)
+                    openInBrowser(url)
+                    call.respondText("{}", ContentType.Application.Json)
+                }
+            }
 
             // Everything else OpenCode offers (files, find, PTYs, MCP, providers, config, ...), forwarded as is.
             route("/oc/{ocPath...}") {
