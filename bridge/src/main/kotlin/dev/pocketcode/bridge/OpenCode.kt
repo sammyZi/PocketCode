@@ -76,7 +76,14 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
     private val http = HttpClient(OkHttp) {
         install(SSE)
         install(io.ktor.client.plugins.websocket.WebSockets)
-        engine { config { readTimeout(0, TimeUnit.SECONDS) } } // SSE stays open for hours
+        engine {
+            config {
+                readTimeout(0, TimeUnit.SECONDS) // SSE stays open for hours
+                // OkHttp's default of 5 calls per host starves everything else once a few terminals (WebSockets,
+                // which hold their slot while open) and long prompt calls are running.
+                dispatcher(okhttp3.Dispatcher().apply { maxRequests = 256; maxRequestsPerHost = 128 })
+            }
+        }
         defaultRequest {
             url(baseUrl.trimEnd('/') + "/")
             if (password != null) {

@@ -59,6 +59,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.model.rememberMarkdownState
 import dev.pocketcode.app.BridgeClient
 import dev.pocketcode.app.ChatState
 import dev.pocketcode.app.Item
@@ -197,7 +199,7 @@ fun ChatScreen(
                     Column {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (!online) link.label() else if (chat.busy) "Working…" else client.server.name,
+                            if (!online) link.label() else client.server.name,
                             style = MaterialTheme.typography.labelMedium,
                             color = if (online) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             maxLines = 1,
@@ -324,8 +326,47 @@ private fun Messages(chat: ChatState, modifier: Modifier, padding: PaddingValues
         verticalArrangement = Arrangement.spacedBy(Space.s),
         contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
     ) {
-        items(items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem()) { ItemView(it, onHold) } }
+        if (chat.busy) item(key = "activity") { ActivityLine(items.firstOrNull(), Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
+        items(items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem(placementSpec = null)) { ItemView(it, onHold) } }
     }
+}
+
+/** What the agent is doing right now, Claude Code style: a turning star, a verb and the seconds so far. */
+@Composable
+private fun ActivityLine(latest: Item?, modifier: Modifier) {
+    val glyphs = "·✢✳✶✻✽✻✶✳✢"
+    var tick by remember { mutableStateOf(0) }
+    val start = remember { System.currentTimeMillis() }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(120); tick++ } }
+    val secs = (System.currentTimeMillis() - start) / 1000
+    val cs = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
+        Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
+    }
+}
+
+private fun activity(latest: Item?): String = when {
+    latest is ToolItem && latest.call.status.let { it == ToolStatus.RUNNING || it == ToolStatus.PENDING } -> {
+        val target = (latest.call.title ?: latest.call.input).lineSequence().firstOrNull().orEmpty().take(60)
+        val verb = when (latest.call.name.lowercase()) {
+            "read" -> "Reading"
+            "write" -> "Writing"
+            "edit", "multiedit", "patch", "apply_patch" -> "Editing"
+            "bash", "shell" -> "Running"
+            "grep", "glob", "list", "ls", "codesearch" -> "Searching"
+            "webfetch", "websearch" -> "Browsing"
+            "task" -> "Delegating"
+            "todowrite", "todoread" -> "Planning"
+            else -> "Using ${latest.call.name}"
+        }
+        if (target.isBlank()) verb else "$verb $target"
+    }
+    latest is TextItem && latest.reasoning -> "Thinking"
+    latest is TextItem && latest.role != "user" -> "Writing"
+    else -> "Thinking"
 }
 
 @Composable
@@ -345,7 +386,7 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
                 }
             }
             item.reasoning -> Expandable(side, "Thinking", item.text, mono = false)
-            else -> Markdown(content = item.text, modifier = side.fillMaxWidth().hold(item))
+            else -> Markdown(rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item))
         }
         is ToolItem -> ToolRow(item.call, side)
         is NoticeItem -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = side.fillMaxWidth()) {
@@ -440,7 +481,7 @@ private fun Composer(
         else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
     }
     Column(
-        Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainerHigh)
+        Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(alpha = 0.92f)
             .border(1.dp, (if (shell) c.tertiary else c.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
         if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->

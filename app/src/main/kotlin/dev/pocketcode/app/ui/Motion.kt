@@ -45,6 +45,8 @@ fun Modifier.glass(alpha: Float = 0.88f): Modifier {
     val tone = MaterialTheme.colorScheme.surfaceContainer
     val haze = LocalHaze.current ?: return background(tone)
     // A heavy blur under a dense tint: what scrolls beneath reads as a soft colour wash, never as text.
-    return hazeBlur(HazeInput.Sources(haze), HazeBlurStyle { blurRadius(48.dp); noiseFactor(0.05f) }).background(tone.copy(alpha = alpha))
+    // All, not the default Behind: the chat's source sits inside the app-wide source at the same level, and Behind
+    // skipped it, so only the tint was drawn and text showed through.
+    return hazeBlur(HazeInput.Sources(haze, selection = dev.chrisbanes.haze.HazeSourceSelection.All), HazeBlurStyle { blurRadius(48.dp); noiseFactor(0.05f) }).background(tone.copy(alpha = alpha))
 }
 

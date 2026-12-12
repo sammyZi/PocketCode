@@ -35,6 +35,7 @@ class PocketApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        dev.chrisbanes.haze.HazeLogger.enabled = true // ponytail: temporary, to see which blur path runs on the phone
         store = Store(this)
         createChannels()
         scope.launch {

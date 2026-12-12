@@ -67,13 +67,16 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    suspend fun load() {
-        working = client.oc("vcs/diff?mode=git", directory = client.info?.defaultDirectory).jsonArray.map { it.jsonObject }.map {
-            FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
-        }
+    suspend fun fetch(route: String, dir: String?) = client.oc(route, directory = dir).jsonArray.map { it.jsonObject }.map {
+        FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
     }
-    if (git) LaunchedEffect(Unit) { runCatching { load() }.onFailure { error = it.message } }
-    val diff = if (git) working.orEmpty() else session
+    suspend fun load() { working = fetch("vcs/diff?mode=git", client.info?.defaultDirectory) }
+    // A session's changes: ask OpenCode in the session's own folder, so sessions in other projects show theirs too.
+    LaunchedEffect(Unit) {
+        runCatching { if (git) load() else working = fetch("session/$sessionId/diff", client.dirOf(sessionId)) }
+            .onFailure { if (git || session.isEmpty()) error = it.message }
+    }
+    val diff = if (git) working.orEmpty() else session.ifEmpty { working.orEmpty() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -85,7 +88,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             error?.let { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) }
-            if (diff.isEmpty() && error == null && (!git || working != null)) {
+            if (diff.isEmpty() && error == null && working != null) {
                 Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {

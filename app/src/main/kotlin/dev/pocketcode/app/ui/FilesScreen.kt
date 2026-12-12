@@ -79,7 +79,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { runCatching { changes = client.ocGet<List<FileStatus>>("file/status", dir).associateBy { it.path } } }
     LaunchedEffect(path) {
-        nodes = null
+        nodes = null; error = null
         runCatching { nodes = client.ocGet<List<FileNode>>("file?path=${enc(path.ifEmpty { "." })}", dir).sortedWith(compareBy({ it.type != "directory" }, { it.name.lowercase() })) }
             .onFailure { error = it.message }
     }
@@ -165,7 +165,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                         )
                     }
                 } else {
-                    if (nodes == null) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (nodes == null && error == null) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(nodes.orEmpty(), key = { it.path }) { n ->
                         val dirNode = n.type == "directory"
                         val change = changes[n.path] ?: if (dirNode) changes.values.firstOrNull { it.path.startsWith(n.path + "/") } else null

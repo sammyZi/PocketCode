@@ -115,9 +115,9 @@ private val tabs = listOf(
 private val slideSpring = spring<IntOffset>(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold)
 private val forwardIn: EnterTransition = slideInHorizontally(slideSpring) { it / 3 } + fadeIn()
 private val forwardOut: ExitTransition = slideOutHorizontally(slideSpring) { -it / 6 } + fadeOut()
-// Going back is a plain, quick crossfade: no slide, nothing to follow with the eye.
-private val backIn: EnterTransition = fadeIn(tween(180))
-private val backOut: ExitTransition = fadeOut(tween(140))
+// Going back is a short plain fade. Predictive back is off (manifest), so a back swipe never shrinks the screen.
+private val backIn: EnterTransition = fadeIn(tween(150))
+private val backOut: ExitTransition = fadeOut(tween(150))
 
 // Bottom tabs use Material's fade-through: the old tab fades out quickly, then the new one fades in. Switching tabs
 // pops the old one (popUpTo), so its pop transitions must be the same plain fade, not the back-swipe slide.
@@ -168,15 +168,15 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     popEnterTransition = { backIn },
                     popExitTransition = { backOut },
                 ) {
-                    composable<SessionsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
+                    composable<SessionsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { if (initialState.isTab()) tabIn else backIn }, popExitTransition = { tabOut }) {
                         Screen(tab = true) { SessionsScreen(null, onBack = {}, onOpen = { s, sid -> nav.navigate(ChatRoute(s, sid)) }) }
                     }
-                    composable<BridgesTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
+                    composable<BridgesTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { if (initialState.isTab()) tabIn else backIn }, popExitTransition = { tabOut }) {
                         Screen(tab = true) {
                             ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) }, onTools = { nav.navigate(ToolsRoute(it)) })
                         }
                     }
-                    composable<SettingsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { tabIn }, popExitTransition = { tabOut }) {
+                    composable<SettingsTab>(enterTransition = { tabIn }, exitTransition = { tabOut }, popEnterTransition = { if (initialState.isTab()) tabIn else backIn }, popExitTransition = { tabOut }) {
                         Screen(tab = true) { SettingsScreen() }
                     }
                     composable<SessionsRoute> {
@@ -247,6 +247,8 @@ private fun Screen(tab: Boolean = false, content: @Composable () -> Unit) {
         content()
     }
 }
+
+private fun androidx.navigation.NavBackStackEntry.isTab() = tabs.any { destination.hasRoute(it.type) }
 
 private fun NavHostController.switchTab(route: Any) = navigate(route) {
     popUpTo(graph.findStartDestination().id) { saveState = true }

@@ -92,8 +92,14 @@ sealed interface Link {
 val sharedHttp = HttpClient(OkHttp) {
     install(WebSockets) { pingInterval = 15.seconds } // a failed ping closes half-open sockets
     install(HttpTimeout) // only for calls that ask for a longer wait, see BridgeClient.oc
-    engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS) } }
+    engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS); dispatcher(roomyDispatcher()) } }
 }
+
+/**
+ * OkHttp lets only 5 calls run per host, and an open WebSocket keeps its slot for its whole life (events, terminals).
+ * With a few of those open every other request queued forever: files never loaded, fork/undo/compact did nothing.
+ */
+fun roomyDispatcher() = okhttp3.Dispatcher().apply { maxRequests = 256; maxRequestsPerHost = 128 }
 
 /**
  * A client that trusts exactly one key: the bridge's self-signed certificate whose public-key hash came in the
@@ -110,6 +116,7 @@ fun httpFor(pin: String?): HttpClient {
             config {
                 connectTimeout(10, TimeUnit.SECONDS)
                 readTimeout(30, TimeUnit.SECONDS)
+                dispatcher(roomyDispatcher())
                 sslSocketFactory(tls.socketFactory, trust)
                 hostnameVerifier { _, _ -> true }
             }
