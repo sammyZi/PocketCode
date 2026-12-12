@@ -324,6 +324,7 @@ private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd:
         CommandType.PROMPT -> cmd.payload<Prompt>().let { claude.prompt(sid, it.text, it.model, it.files) }
         CommandType.INTERRUPT -> claude.cancel(sid)
         CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { claude.reply(it.approvalId, it.decision); Unit }
+        CommandType.SET_MODE -> claude.setMode(sid, cmd.payload<dev.pocketcode.protocol.SetMode>().modeId)
         else -> Unit
     }
     when (cmd.type) {

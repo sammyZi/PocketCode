@@ -260,7 +260,8 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
         Box {
             IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
+                // Only where OpenCode runs: a Claude Code bridge has no OpenCode files, terminal or MCP.
+                if ("opencode" in c.apps) DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
                     menu = false
                     onTools(c.server.id)
                 })

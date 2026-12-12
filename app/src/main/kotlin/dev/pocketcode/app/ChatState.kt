@@ -33,6 +33,9 @@ data class ChatState(
     val usage: Usage? = null,
     val questions: List<Question> = emptyList(),
     val todos: List<Todo> = emptyList(),
+    /** Claude Code only: the session's permission mode and the ones it offers. */
+    val mode: String? = null,
+    val modes: List<AgentMode> = emptyList(),
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -58,6 +61,10 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
         when (e.data["type"]?.jsonPrimitive?.content) {
             "question.asked" -> ProtocolJson.decodeFromJsonElement(Question.serializer(), p).let { q -> copy(questions = questions.filterNot { it.id == q.id } + q) }
             "question.replied", "question.rejected" -> copy(questions = questions.filterNot { it.id == p["requestID"]?.jsonPrimitive?.content })
+            "claude.mode" -> copy(
+                mode = p["modeId"]?.jsonPrimitive?.content,
+                modes = p["modes"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(AgentMode.serializer()), it) } ?: modes,
+            )
             "todo.updated" -> copy(todos = p["todos"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), it) } ?: todos)
             else -> this
         }

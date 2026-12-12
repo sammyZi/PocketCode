@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class FormField(val key: String, val type: String, val values: Map<String, String> = emptyMap())
 
 @Serializable data class Todo(val content: String, val status: String, val priority: String = "")
+/** A Claude Code permission mode (Manual, Accept edits, Plan, Auto, Bypass), as the bridge reports it. */
+@Serializable data class AgentMode(val id: String, val name: String = id, val description: String? = null)
 @Serializable data class OcCommand(val name: String, val description: String? = null, val source: String? = null)
 @Serializable data class OcAgent(val name: String, val description: String? = null, val mode: String? = null, val hidden: Boolean = false)
 @Serializable data class FileNode(val name: String, val path: String, val type: String, val ignored: Boolean = false)

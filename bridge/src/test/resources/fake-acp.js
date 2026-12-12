@@ -11,7 +11,7 @@ rl.on("line", (line) => {
     update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "earlier question" }, messageId: "u0" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "earlier " }, messageId: "a0" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" }, messageId: "a0" });
-    send({ id: m.id, result: { configOptions: [{ id: "model", options: [{ value: "default", name: "Default" }, { value: "haiku", name: "Haiku" }] }] } });
+    send({ id: m.id, result: { modes: { currentModeId: "auto", availableModes: [{ id: "default", name: "Manual" }, { id: "auto", name: "Auto" }] }, configOptions: [{ id: "model", options: [{ value: "default", name: "Default" }, { value: "haiku", name: "Haiku" }] }] } });
   } else if (m.method === "session/prompt") {
     promptId = m.id;
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Need to list files" } });
@@ -23,5 +23,8 @@ rl.on("line", (line) => {
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: ok ? "completed" : "failed", rawOutput: ok ? "a.txt" : "denied" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Found a.txt" }, messageId: "a1" });
     send({ id: promptId, result: { stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 7 } } });
+  } else if (m.method === "session/set_mode") {
+    update({ sessionUpdate: "current_mode_update", currentModeId: m.params.modeId });
+    send({ id: m.id, result: {} });
   } else if (m.id !== undefined && m.method) send({ id: m.id, result: {} });
 });

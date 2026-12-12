@@ -710,6 +710,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files))))
     }
 
+    /** Claude Code sessions (through the bridge): switch the permission mode. */
+    suspend fun setMode(sessionId: String, modeId: String) =
+        send(Command(CommandType.SET_MODE, sessionId, toData(dev.pocketcode.protocol.SetMode(modeId))))
+
     suspend fun interrupt(sessionId: String) =
         if (direct) { api("session/$sessionId/interrupt", HttpMethod.Post); Unit } else send(Command(CommandType.INTERRUPT, sessionId))
 

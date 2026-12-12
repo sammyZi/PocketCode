@@ -119,7 +119,11 @@ object CommandType {
     const val PROMPT = "prompt.send"
     const val INTERRUPT = "turn.interrupt"
     const val APPROVAL_RESPOND = "approval.respond"
+    /** Claude Code: switch the session's permission mode (default, acceptEdits, plan, auto, bypassPermissions). */
+    const val SET_MODE = "session.mode"
 }
+
+@Serializable data class SetMode(val modeId: String)
 
 @Serializable data class Resume(val lastEventId: Long, val epoch: String? = null)
 

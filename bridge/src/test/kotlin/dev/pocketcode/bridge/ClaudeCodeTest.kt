@@ -36,6 +36,11 @@ class ClaudeCodeTest {
         assertEquals(listOf("user" to "earlier question", "assistant" to "earlier answer"), history.map { it.role to it.text })
         assertTrue(drafts.isEmpty())
         assertEquals(listOf("haiku"), cc.models().map { it.modelId })
+        fun mode(d: Draft?) = d?.data?.get("properties")?.let { (it as kotlinx.serialization.json.JsonObject)["modeId"].toString().trim('"') }
+        assertEquals("auto", mode(cc.history("s1").lastOrNull { it.data["type"].toString() == "\"claude.mode\"" }))
+        cc.setMode("s1", "default")
+        assertEquals("default", mode(drafts.lastOrNull { it.data["type"].toString() == "\"claude.mode\"" }))
+        drafts.clear()
 
         cc.prompt("s1", "list files", null, emptyList())
         until("approval asked") { drafts.any { it.type == EventType.APPROVAL_REQUESTED } }

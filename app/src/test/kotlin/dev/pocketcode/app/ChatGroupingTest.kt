@@ -31,4 +31,15 @@ class ChatGroupingTest {
         val s = ListSerializer(Item.serializer())
         assertEquals(chat, ProtocolJson.decodeFromString(s, ProtocolJson.encodeToString(s, chat)))
     }
+
+    @Test
+    fun claudeModeEventSetsModeAndChoices() {
+        val data = kotlinx.serialization.json.buildJsonObject {
+            put("type", kotlinx.serialization.json.JsonPrimitive("claude.mode"))
+            put("properties", ProtocolJson.parseToJsonElement("""{"modeId":"plan","modes":[{"id":"default","name":"Manual"},{"id":"plan","name":"Plan"}]}"""))
+        }
+        val s = ChatState().reduce(dev.pocketcode.protocol.Event(1, "s1", type = dev.pocketcode.protocol.EventType.OC_EVENT, ts = "", data = data))
+        assertEquals("plan", s.mode)
+        assertEquals(listOf("Manual", "Plan"), s.modes.map { it.name })
+    }
 }

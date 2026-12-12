@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import dev.pocketcode.app.AgentMode
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import dev.chrisbanes.haze.hazeSource
@@ -144,6 +146,16 @@ fun ChatScreen(
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
     // Claude Code runs through the bridge's ACP adapter: chat, approvals, models and to-dos, none of OpenCode's session tools.
     val claude = sessions.firstOrNull { it.id == sessionId }?.agent == CodingApp.CLAUDE.id
+    // Claude Code chats wear Claude's orange, like Claude Code Desktop: buttons, ticks, tool names, the activity line.
+    val cs0 = MaterialTheme.colorScheme
+    if (claude && cs0.primary != ClaudeOrange) {
+        val tint = ClaudeOrange.copy(alpha = 0.16f).compositeOver(cs0.surface)
+        MaterialTheme(colorScheme = cs0.copy(primary = ClaudeOrange, onPrimary = Color.White, primaryContainer = tint, onPrimaryContainer = ClaudeOrange, secondaryContainer = tint, onSecondaryContainer = ClaudeOrange)) {
+            ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal)
+        }
+        return
+    }
+    val hasOpenCode = "opencode" in client.apps
     val online = link == Link.Online
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -212,7 +224,7 @@ fun ChatScreen(
                     Column {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (!online) link.label() else client.server.name,
+                            if (!online) link.label() else if (claude) "Claude Code · ${client.server.name}" else client.server.name,
                             style = MaterialTheme.typography.labelMedium,
                             color = if (online) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             maxLines = 1,
@@ -221,8 +233,9 @@ fun ChatScreen(
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
                 actions = {
-                    IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
-                    IconButton(onClick = onDiff) {
+                    // Terminal and files come from OpenCode; Claude Code's changes show in its tool calls, not a diff list.
+                    if (hasOpenCode) IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
+                    if (!claude) IconButton(onClick = onDiff) {
                         BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
                             Icon(painterResource(Lucide.drawable.lucide_ic_file_diff), "Changed files")
                         }
@@ -242,7 +255,7 @@ fun ChatScreen(
                                 sheet = "children"; children = null
                                 act { children = client.children(sessionId) }
                             }
-                            Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
+                            if (hasOpenCode) Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
                             if (!claude) {
                                 Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
                                 Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
@@ -278,12 +291,13 @@ fun ChatScreen(
                     }
                     Composer(
                         model = choice?.let { c -> client.models.value.firstOrNull { it.providerId == c.providerId && it.modelId == c.modelId }?.name ?: c.modelId },
-                        agent = if (claude) null else agent ?: agents.firstOrNull()?.name ?: "build",
+                        agent = if (claude) chat.modes.firstOrNull { it.id == chat.mode }?.name ?: chat.mode?.let { "Manual" }
+                            else agent ?: agents.firstOrNull()?.name ?: "build",
                         commands = if (claude) emptyList() else builtinCommands + commands,
                         enabled = online,
                         busy = chat.busy,
                         onModel = { picking = true },
-                        onAgent = { sheet = "agents" },
+                        onAgent = { sheet = if (claude) "modes" else "agents" },
                         onStop = { act { client.interrupt(sessionId) } },
                         onSend = { t, f -> send(t, f) },
                     )
@@ -325,6 +339,10 @@ fun ChatScreen(
             onDismiss = { sheet = null },
         ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
+        "modes" -> ModeSheet(chat.modes, chat.mode) { picked ->
+            sheet = null
+            if (picked != null && picked != chat.mode) act { client.setMode(sessionId, picked) }
+        }
         "agents" -> AgentSheet(agents, agent) { picked ->
             if (picked != null) client.agentChoice.value += (sessionId to picked)
             sheet = null
@@ -616,7 +634,7 @@ private fun Composer(
     val c = MaterialTheme.colorScheme
     val stop = busy && text.isBlank() && files.isEmpty()
     val shell = text.startsWith("!")
-    val plan = agent == "plan"
+    val plan = agent.equals("plan", ignoreCase = true)
     val matches = remember(text, commands) {
         if (!text.startsWith("/") || ' ' in text) emptyList()
         else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
@@ -802,6 +820,27 @@ private fun Confirm(title: String, text: String, action: String, onDismiss: () -
 
 /** Plan mode wears the TUI's yellow (Nord aurora yellow), so it is obvious nothing will be edited. */
 private val PlanYellow = Color(0xFFEBCB8B)
+private val ClaudeOrange = Color(0xFFD97757)
+
+/** Claude Code's permission modes, as Claude Code Desktop offers them under the prompt. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModeSheet(modes: List<AgentMode>, current: String?, onPick: (String?) -> Unit) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
+    Text("Permission mode", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+    if (modes.isEmpty()) Text("Waiting for Claude Code…", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(Modifier.padding(bottom = Space.l)) {
+        items(modes, key = { it.id }) { m ->
+            ListItem(
+                headlineContent = { Text(m.name) },
+                supportingContent = m.description?.let { { Text(it) } },
+                trailingContent = if (m.id == current) {
+                    { Icon(painterResource(Lucide.drawable.lucide_ic_check), "Current", tint = MaterialTheme.colorScheme.primary) }
+                } else null,
+                modifier = Modifier.clickable { onPick(m.id) },
+            )
+        }
+    }
+}
 
 /** Reads a picked file into a `data:` URL. ponytail: whole file in memory, capped at 10 MB; stream it if bigger files matter. */
 private fun readAttachment(context: android.content.Context, uri: android.net.Uri): Attachment? {

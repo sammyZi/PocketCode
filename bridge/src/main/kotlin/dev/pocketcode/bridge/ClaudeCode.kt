@@ -96,10 +96,19 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         folders[id] = directory
         live += id
         options(r)
+        modes(id, r)
         // Remote sessions ask before shell and writes (PRD §13): Manual mode, whatever Claude Code defaults to.
-        runCatching { request("session/set_mode", buildJsonObject { put("sessionId", id); put("modeId", "default") }) }
+        runCatching { setMode(id, "default") }
         title?.let { t -> runCatching { request("session/set_title", buildJsonObject { put("sessionId", id); put("title", t) }) } }
         return SessionInfo(id, title ?: "New session", directory, System.currentTimeMillis(), AGENT)
+    }
+
+    /** Switches the permission mode; phones hear it as a "claude.mode" event. */
+    suspend fun setMode(id: String, modeId: String) {
+        load(id)
+        request("session/set_mode", buildJsonObject { put("sessionId", id); put("modeId", modeId) })
+        modeNow[id] = modeId
+        publishMode(id)
     }
 
     suspend fun rename(id: String, title: String) {
@@ -188,12 +197,38 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         synchronized(transcript) { transcript[id] = LinkedHashMap() }
         replaying += id
         try {
-            options(request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} }))
+            val r = request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} })
+            options(r)
+            modes(id, r)
             live += id
         } finally {
             replaying -= id
             segment.remove(id)
         }
+    }
+
+    private val modeNow = ConcurrentHashMap<String, String>()
+    private val modeList = ConcurrentHashMap<String, JsonArray>()
+
+    private suspend fun modes(id: String, r: JsonObject) {
+        val m = r.obj("modes") ?: return
+        m["availableModes"]?.jsonArray?.let { modeList[id] = it }
+        m.str("currentModeId")?.let { modeNow[id] = it }
+        publishMode(id)
+    }
+
+    /** The session's mode and the modes it offers, as an event the app keeps (and history ends with). */
+    private suspend fun publishMode(id: String) {
+        val now = modeNow[id] ?: return
+        publish(id, Draft(id, EventType.OC_EVENT, buildJsonObject {
+            put("type", "claude.mode")
+            putJsonObject("properties") {
+                put("sessionID", id); put("modeId", now)
+                put("modes", buildJsonArray {
+                    modeList[id].orEmpty().forEach { e -> e.jsonObject.let { add(buildJsonObject { put("id", it.str("id")); put("name", it.str("name")); put("description", it.str("description")) }) } }
+                })
+            }
+        }), "mode")
     }
 
     private fun options(r: JsonObject) {
@@ -319,6 +354,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 }
                 publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject { put("type", "todo.updated"); putJsonObject("properties") { put("sessionID", sid); put("todos", todos) } }), "plan")
             }
+            "current_mode_update" -> u.str("currentModeId")?.let { modeNow[sid] = it; publishMode(sid) }
             "usage_update" -> {
                 u.obj("_meta")?.str("_claude/model")?.let { model[sid] = it }
                 (u.obj("cost")?.get("amount") as? JsonPrimitive)?.doubleOrNull?.let { cost[sid] = it }
