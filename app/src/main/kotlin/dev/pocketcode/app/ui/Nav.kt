@@ -158,7 +158,7 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
     val haze = rememberHazeState()
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        Box(Modifier.fillMaxSize().hazeSource(haze)) {
+        Box(Modifier.fillMaxSize().hazeSource(haze).background(MaterialTheme.colorScheme.background)) {
             CompositionLocalProvider(LocalHaze provides haze) {
                 NavHost(
                     nav,
@@ -267,7 +267,7 @@ private fun FloatingNavBar(current: Tab?, onSelect: (Tab) -> Unit) {
         Row(
             Modifier
                 .clip(CircleShape)
-                .glass(alpha = 0.9f)
+                .glass()
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),

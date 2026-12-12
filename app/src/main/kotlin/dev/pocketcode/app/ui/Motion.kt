@@ -39,14 +39,24 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressed: Float = 0.92f
 /** Haze state for the content that glass surfaces blur. Null = blur off (previews, tests). */
 val LocalHaze = compositionLocalOf<HazeState?> { null }
 
-/** Frosted glass: blurs whatever scrolls underneath, then lays a translucent tonal surface on top. */
+/**
+ * Frosted glass: whatever scrolls underneath, blurred well past reading, under a thin tonal film so its colours
+ * still come through. A thin film over a real blur is what reads as frost; a thick one just looks like a solid bar.
+ */
 @Composable
-fun Modifier.glass(alpha: Float = 0.88f): Modifier {
-    val tone = MaterialTheme.colorScheme.surfaceContainer
-    val haze = LocalHaze.current ?: return background(tone)
-    // A heavy blur under a dense tint: what scrolls beneath reads as a soft colour wash, never as text.
+fun Modifier.glass(film: Float = 0.3f): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val haze = LocalHaze.current ?: return background(cs.surfaceContainer)
     // All, not the default Behind: the chat's source sits inside the app-wide source at the same level, and Behind
-    // skipped it, so only the tint was drawn and text showed through.
-    return hazeBlur(HazeInput.Sources(haze, selection = dev.chrisbanes.haze.HazeSourceSelection.All), HazeBlurStyle { blurRadius(48.dp); noiseFactor(0.05f) }).background(tone.copy(alpha = alpha))
+    // skipped it, so nothing was blurred.
+    return hazeBlur(
+        HazeInput.Sources(haze, selection = dev.chrisbanes.haze.HazeSourceSelection.All),
+        HazeBlurStyle {
+            blurRadius(20.dp)
+            noiseFactor(0f)
+            backgroundColor(cs.background)
+            colorEffects(listOf(dev.chrisbanes.haze.blur.HazeColorEffect.tint(cs.surfaceContainer.copy(alpha = film))))
+        },
+    )
 }
 

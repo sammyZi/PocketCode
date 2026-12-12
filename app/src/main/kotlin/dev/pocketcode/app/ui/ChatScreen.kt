@@ -190,7 +190,7 @@ fun ChatScreen(
 
     // Messages scroll underneath a frosted top bar and composer.
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        Box(Modifier.fillMaxSize().hazeSource(chatHaze), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().hazeSource(chatHaze).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
             Messages(chat, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
@@ -481,7 +481,7 @@ private fun Composer(
         else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
     }
     Column(
-        Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(alpha = 0.92f)
+        Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass()
             .border(1.dp, (if (shell) c.tertiary else c.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
         if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->
