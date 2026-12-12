@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (String) -> Unit, onApprovals: (String) -> Unit) {
+fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, onTools: (String) -> Unit) {
     val context = LocalContext.current
     val clients by context.app.clients.collectAsState()
     var pasting by remember { mutableStateOf(false) }
@@ -95,7 +95,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
                 EmptyBridges(Modifier.widthIn(max = Space.maxContent).padding(Space.l))
             } else {
                 LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom + 88.dp)) {
-                    items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, onApprovals, Modifier.animateItem()) }
+                    items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, onApprovals, onTools, Modifier.animateItem()) }
                 }
             }
         }
@@ -153,7 +153,7 @@ fun CodeChip(code: String) {
 }
 
 @Composable
-private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, modifier: Modifier) {
+private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, onTools: (String) -> Unit, modifier: Modifier) {
     val link by c.link.collectAsState()
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -167,6 +167,10 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
+                            menu = false
+                            onTools(c.server.id)
+                        })
                         DropdownMenuItem(text = { Text("Approvals and rules") }, onClick = {
                             menu = false
                             onApprovals(c.server.id)

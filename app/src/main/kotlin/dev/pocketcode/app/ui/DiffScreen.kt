@@ -92,7 +92,7 @@ private fun FileCard(f: FileDiff, expandedByDefault: Boolean) {
 }
 
 @Composable
-private fun DiffRow(l: DiffLine) {
+fun DiffRow(l: DiffLine) {
     val cs = MaterialTheme.colorScheme
     val (bg, strong, sign) = when (l.kind) {
         LineKind.ADD -> Triple(cs.primaryContainer.copy(alpha = 0.55f), cs.primary.copy(alpha = 0.30f), "+")

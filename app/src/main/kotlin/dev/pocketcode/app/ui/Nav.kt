@@ -87,6 +87,9 @@ import kotlin.reflect.KClass
 @Serializable data class ChatRoute(val serverId: String, val sessionId: String)
 @Serializable data class DiffRoute(val serverId: String, val sessionId: String)
 @Serializable data class ApprovalsRoute(val serverId: String)
+@Serializable data class FilesRoute(val serverId: String, val sessionId: String?)
+@Serializable data class TerminalRoute(val serverId: String, val sessionId: String?)
+@Serializable data class ToolsRoute(val serverId: String)
 
 /** Asks for biometric / screen-lock confirmation, then runs onOk. */
 fun interface Auth {
@@ -163,7 +166,7 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     }
                     composable<BridgesTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
                         Screen(this, tab = true) {
-                            ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) })
+                            ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) }, onTools = { nav.navigate(ToolsRoute(it)) })
                         }
                     }
                     composable<SettingsTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
@@ -175,7 +178,34 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     }
                     composable<ChatRoute> {
                         val r = it.toRoute<ChatRoute>()
-                        Screen(this) { ChatScreen(r.serverId, r.sessionId, onBack = nav::popBackStack, onDiff = { nav.navigate(DiffRoute(r.serverId, r.sessionId)) }) }
+                        Screen(this) {
+                            ChatScreen(
+                                r.serverId, r.sessionId,
+                                onBack = nav::popBackStack,
+                                onDiff = { nav.navigate(DiffRoute(r.serverId, r.sessionId)) },
+                                onOpenSession = { nav.navigate(ChatRoute(r.serverId, it)) },
+                                onFiles = { nav.navigate(FilesRoute(r.serverId, r.sessionId)) },
+                                onTerminal = { nav.navigate(TerminalRoute(r.serverId, r.sessionId)) },
+                            )
+                        }
+                    }
+                    composable<FilesRoute> {
+                        val r = it.toRoute<FilesRoute>()
+                        Screen(this) { FilesScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                    }
+                    composable<TerminalRoute> {
+                        val r = it.toRoute<TerminalRoute>()
+                        Screen(this) { TerminalScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                    }
+                    composable<ToolsRoute> {
+                        Screen(this) {
+                            ToolsScreen(
+                                it.toRoute<ToolsRoute>().serverId,
+                                onBack = nav::popBackStack,
+                                onFiles = { s -> nav.navigate(FilesRoute(s, null)) },
+                                onTerminal = { s -> nav.navigate(TerminalRoute(s, null)) },
+                            )
+                        }
                     }
                     composable<ApprovalsRoute> {
                         Screen(this) { ApprovalsScreen(it.toRoute<ApprovalsRoute>().serverId, onBack = nav::popBackStack) }

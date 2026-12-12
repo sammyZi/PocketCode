@@ -30,13 +30,19 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
 import io.ktor.server.netty.Netty
+import io.ktor.server.request.contentType
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.receive
+import io.ktor.server.request.queryString
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
@@ -173,6 +179,23 @@ fun main(args: Array<String>) {
             get("/rules") { authed(pairing) { call.jsonList<AllowRule>(rules.all) } }
             post("/rules/remove") { authed(pairing) { rules.remove(call.body(AllowRule.serializer())); call.respondText("{}", ContentType.Application.Json) } }
 
+            // Everything else OpenCode offers (files, find, PTYs, MCP, providers, config, ...), forwarded as is.
+            route("/oc/{ocPath...}") {
+                handle {
+                    authed(pairing) {
+                        // Not "path": OpenCode routes take a ?path= query parameter, and Ktor merges both into call.parameters.
+                        val path = call.pathParameters.getAll("ocPath").orEmpty().joinToString("/")
+                        val type = call.request.contentType().takeIf { it != io.ktor.http.ContentType.Any }
+                        val (status, bytes) = oc.proxy(call.request.httpMethod, path, call.request.queryString(), call.receive<ByteArray>(), type)
+                        call.respondBytes(bytes, io.ktor.http.ContentType.Application.Json, status)
+                    }
+                }
+            }
+            webSocket("/pty/{id}") {
+                if (!pairing.isAuthorized(call.bearer())) return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "unauthorized"))
+                oc.pty(call.parameters["id"]!!, call.request.queryString(), this)
+            }
+
             webSocket("/ws") {
                 if (!pairing.isAuthorized(call.bearer())) return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "unauthorized"))
                 val sendLock = Mutex()
@@ -212,7 +235,7 @@ fun main(args: Array<String>) {
 private suspend fun handle(oc: OpenCode, rules: Rules, cmd: Command) {
     val sid = cmd.sessionId ?: error("sessionId missing")
     when (cmd.type) {
-        CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model) }
+        CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model, it.agent) }
         CommandType.INTERRUPT -> oc.abort(sid)
         CommandType.APPROVAL_RESPOND -> {
             val r = cmd.payload<ApprovalRespond>()

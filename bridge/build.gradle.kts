@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.ktor.network.tls.certificates)
     implementation(libs.ktor.server.websockets)
     implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.websockets)
     implementation(libs.zxing.core)
     implementation(libs.logback)
 }

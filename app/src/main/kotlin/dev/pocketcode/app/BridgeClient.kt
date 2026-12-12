@@ -32,12 +32,15 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.websocket.Frame
@@ -52,6 +55,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -121,6 +136,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     val models = MutableStateFlow<List<ModelInfo>>(emptyList())
     // ponytail: per-session model choice lives in memory; persist it when people ask for it to survive restarts.
     val modelChoice = MutableStateFlow<Map<String, ModelRef>>(emptyMap())
+    val agentChoice = MutableStateFlow<Map<String, String>>(emptyMap())
+    val commands = MutableStateFlow<List<OcCommand>>(emptyList())
+    val agents = MutableStateFlow<List<OcAgent>>(emptyList())
     val events = MutableSharedFlow<Event>(extraBufferCapacity = 64)
     var info: BridgeInfo? = null; private set
 
@@ -203,6 +221,114 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         // Keep live-only state (busy flag) that history can't know.
         chats.update { it + (sessionId to fresh.copy(busy = it[sessionId]?.busy ?: false)) }
         if (models.value.isEmpty()) runCatching { models.value = get("/models") }
+        // Questions and todos aren't part of the bridge's history, so ask OpenCode for the current ones.
+        val dir = dirOf(sessionId)
+        runCatching {
+            val qs = ProtocolJson.decodeFromJsonElement(ListSerializer(Question.serializer()), oc("question", directory = dir)).filter { it.sessionID == sessionId }
+            val todos = ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), oc("session/$sessionId/todo", directory = dir))
+            chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).copy(questions = qs, todos = todos)) }
+        }
+        if (commands.value.isEmpty()) runCatching {
+            commands.value = ProtocolJson.decodeFromJsonElement(ListSerializer(OcCommand.serializer()), oc("command", directory = dir))
+            agents.value = ProtocolJson.decodeFromJsonElement(ListSerializer(OcAgent.serializer()), oc("agent", directory = dir))
+                .filter { it.mode != "subagent" && !it.hidden }
+        }
+    }
+
+    fun dirOf(sessionId: String?): String? = sessions.value.firstOrNull { it.id == sessionId }?.directory ?: info?.defaultDirectory
+
+    /**
+     * Any OpenCode route, through the bridge's authenticated passthrough (`/oc/...`).
+     * [path] may carry its own query string; [directory] picks the OpenCode project.
+     */
+    suspend fun oc(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): JsonElement {
+        val t = http.request(server.url + "/oc/" + path.trimStart('/')) {
+            this.method = method
+            auth()
+            if (directory != null) parameter("directory", directory)
+            if (body != null) json(body.toString())
+        }.text()
+        return if (t.isBlank()) JsonNull else ProtocolJson.parseToJsonElement(t)
+    }
+
+    suspend inline fun <reified T> ocGet(path: String, directory: String? = null): T = ProtocolJson.decodeFromJsonElement(oc(path, directory = directory))
+
+    /** Opens an OpenCode terminal over the bridge (`/pty/{id}`), raw frames both ways. */
+    suspend fun pty(id: String, directory: String?, block: suspend DefaultClientWebSocketSession.() -> Unit) =
+        http.webSocket(server.url.replaceFirst("http", "ws") + "/pty/$id", request = {
+            auth()
+            if (directory != null) parameter("directory", directory)
+        }, block = block)
+
+    // ---- TUI-style session actions ----
+
+    /** `!command`: runs it in the session's shell and shows the output as a message, like the TUI. */
+    suspend fun shell(sessionId: String, command: String) {
+        oc("session/$sessionId/shell", HttpMethod.Post, buildJsonObject {
+            put("agent", agentChoice.value[sessionId] ?: "build")
+            put("command", command)
+            modelChoice.value[sessionId]?.let { m -> put("model", buildJsonObject { put("providerID", m.providerId); put("modelID", m.modelId) }) }
+        }, dirOf(sessionId))
+    }
+
+    /** `/name args` for a command OpenCode knows (custom commands, MCP prompts, skills, /init, /review). */
+    suspend fun command(sessionId: String, name: String, arguments: String) {
+        chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt("/$name $arguments".trim())) }
+        oc("session/$sessionId/command", HttpMethod.Post, buildJsonObject {
+            put("command", name)
+            put("arguments", arguments)
+            agentChoice.value[sessionId]?.let { put("agent", it) }
+            modelChoice.value[sessionId]?.let { put("model", "${it.providerId}/${it.modelId}") }
+        }, dirOf(sessionId))
+    }
+
+    private suspend fun messages(sessionId: String): List<JsonObject> =
+        oc("session/$sessionId/message", directory = dirOf(sessionId)).jsonArray.map { it.jsonObject["info"]!!.jsonObject }
+
+    /** The chosen model, or the one the session last used (what /compact needs). */
+    private suspend fun modelFor(sessionId: String): ModelRef? = modelChoice.value[sessionId]
+        ?: messages(sessionId).lastOrNull { it["role"]?.jsonPrimitive?.content == "assistant" }?.let {
+            ModelRef(it["providerID"]?.jsonPrimitive?.content ?: return@let null, it["modelID"]?.jsonPrimitive?.content ?: return@let null)
+        }
+
+    suspend fun compact(sessionId: String) {
+        val m = modelFor(sessionId) ?: throw IOException("Pick a model first")
+        oc("session/$sessionId/summarize", HttpMethod.Post, buildJsonObject { put("providerID", m.providerId); put("modelID", m.modelId) }, dirOf(sessionId))
+    }
+
+    /** Reverts the last user message (and the file edits after it), like the TUI's /undo. */
+    suspend fun undo(sessionId: String) {
+        val last = messages(sessionId).lastOrNull { it["role"]?.jsonPrimitive?.content == "user" } ?: throw IOException("Nothing to undo")
+        oc("session/$sessionId/revert", HttpMethod.Post, buildJsonObject { put("messageID", last["id"]!!) }, dirOf(sessionId))
+        reloadQuietly(sessionId)
+    }
+
+    suspend fun redo(sessionId: String) {
+        oc("session/$sessionId/unrevert", HttpMethod.Post, directory = dirOf(sessionId))
+        reloadQuietly(sessionId)
+    }
+
+    /** Returns the public link. */
+    suspend fun share(sessionId: String): String? =
+        ProtocolJson.decodeFromJsonElement(OcSession.serializer(), oc("session/$sessionId/share", HttpMethod.Post, directory = dirOf(sessionId))).share?.url
+
+    suspend fun unshare(sessionId: String) { oc("session/$sessionId/share", HttpMethod.Delete, directory = dirOf(sessionId)) }
+
+    suspend fun fork(sessionId: String): String {
+        val s = ProtocolJson.decodeFromJsonElement(OcSession.serializer(), oc("session/$sessionId/fork", HttpMethod.Post, JsonObject(emptyMap()), dirOf(sessionId)))
+        refreshQuietly()
+        return s.id
+    }
+
+    /** Sub-agent sessions this session started. */
+    suspend fun children(sessionId: String): List<OcSession> = ocGet("session/$sessionId/children", dirOf(sessionId))
+
+    suspend fun answer(sessionId: String, q: Question, answers: List<List<String>>?) {
+        if (answers == null) oc("question/${q.id}/reject", HttpMethod.Post, directory = dirOf(sessionId))
+        else oc("question/${q.id}/reply", HttpMethod.Post, buildJsonObject {
+            put("answers", buildJsonArray { answers.forEach { a -> add(buildJsonArray { a.forEach { add(it) } }) } })
+        }, dirOf(sessionId))
+        chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).let { c -> c.copy(questions = c.questions.filterNot { x -> x.id == q.id }) }) }
     }
 
     private suspend fun reloadQuietly(id: String) = runCatching { open(id) }
@@ -232,7 +358,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     suspend fun prompt(sessionId: String, text: String) {
         chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
-        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId]))))
+        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId]))))
     }
 
     suspend fun interrupt(sessionId: String) = send(Command(CommandType.INTERRUPT, sessionId))

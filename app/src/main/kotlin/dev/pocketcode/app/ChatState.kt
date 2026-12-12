@@ -14,6 +14,10 @@ import dev.pocketcode.protocol.SessionStatus
 import dev.pocketcode.protocol.ToolCall
 import dev.pocketcode.protocol.Usage
 import dev.pocketcode.protocol.payload
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 sealed interface Item { val key: String }
 data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false) : Item
@@ -27,6 +31,8 @@ data class ChatState(
     val approvals: List<ApprovalRequested> = emptyList(),
     val diff: List<FileDiff> = emptyList(),
     val usage: Usage? = null,
+    val questions: List<Question> = emptyList(),
+    val todos: List<Todo> = emptyList(),
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -47,6 +53,15 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
     EventType.APPROVAL_RESOLVED -> e.payload<ApprovalResolved>().let { r -> copy(approvals = approvals.filterNot { it.approvalId == r.approvalId }) }
     EventType.DIFF_UPDATED -> copy(diff = e.payload<DiffUpdated>().files)
     EventType.ERROR -> upsert(NoticeItem("error-${e.id}-${e.ts}", e.payload<ErrorData>().message))
+    EventType.OC_EVENT -> {
+        val p = e.data["properties"]?.jsonObject ?: JsonObject(emptyMap())
+        when (e.data["type"]?.jsonPrimitive?.content) {
+            "question.asked" -> ProtocolJson.decodeFromJsonElement(Question.serializer(), p).let { q -> copy(questions = questions.filterNot { it.id == q.id } + q) }
+            "question.replied", "question.rejected" -> copy(questions = questions.filterNot { it.id == p["requestID"]?.jsonPrimitive?.content })
+            "todo.updated" -> copy(todos = p["todos"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), it) } ?: todos)
+            else -> this
+        }
+    }
     else -> this
 }
 

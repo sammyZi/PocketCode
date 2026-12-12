@@ -1,0 +1,32 @@
+package dev.pocketcode.app
+
+import kotlinx.serialization.Serializable
+
+// OpenCode's own shapes (1.19.6 OpenAPI), only the fields the app reads. Reached through the bridge's /oc passthrough.
+
+@Serializable data class QuestionOption(val label: String, val description: String = "")
+@Serializable data class QuestionInfo(val question: String, val header: String = "", val options: List<QuestionOption> = emptyList(), val multiple: Boolean = false, val custom: Boolean = true)
+/** The agent asking the user something (the `question` tool). Answered with one list of labels per question. */
+@Serializable data class Question(val id: String, val sessionID: String, val questions: List<QuestionInfo>)
+
+@Serializable data class Todo(val content: String, val status: String, val priority: String = "")
+@Serializable data class OcCommand(val name: String, val description: String? = null, val source: String? = null)
+@Serializable data class OcAgent(val name: String, val description: String? = null, val mode: String? = null, val hidden: Boolean = false)
+@Serializable data class FileNode(val name: String, val path: String, val type: String, val ignored: Boolean = false)
+@Serializable data class FileContent(val type: String, val content: String = "", val diff: String? = null)
+@Serializable data class FileStatus(val path: String, val added: Int = 0, val removed: Int = 0, val status: String)
+@Serializable data class Pty(val id: String, val title: String, val command: String = "", val cwd: String = "", val status: String = "running")
+@Serializable data class OcTime(val created: Long = 0, val updated: Long = 0)
+@Serializable data class OcShare(val url: String)
+@Serializable data class OcSession(val id: String, val title: String = "", val directory: String = "", val parentID: String? = null, val share: OcShare? = null, val time: OcTime = OcTime())
+
+/** Commands the app handles itself, like the TUI's built-ins; everything else in `/` goes to OpenCode's `/command`. */
+val builtinCommands = listOf(
+    OcCommand("compact", "Summarize the session to free up context"),
+    OcCommand("undo", "Revert the last message and its file changes"),
+    OcCommand("redo", "Restore what undo reverted"),
+    OcCommand("share", "Share the session and copy the link"),
+    OcCommand("unshare", "Stop sharing the session"),
+    OcCommand("models", "Pick a model"),
+    OcCommand("agents", "Pick an agent"),
+)

@@ -24,7 +24,14 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.delete
+import io.ktor.client.request.request
+import io.ktor.client.statement.readRawBytes
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+
+import kotlinx.coroutines.launch
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -65,6 +72,7 @@ data class Draft(val sessionId: String?, val type: String, val data: JsonObject)
 class OpenCode(private val baseUrl: String, password: String?, username: String = "opencode") {
     private val http = HttpClient(OkHttp) {
         install(SSE)
+        install(io.ktor.client.plugins.websocket.WebSockets)
         engine { config { readTimeout(0, TimeUnit.SECONDS) } } // SSE stays open for hours
         defaultRequest {
             url(baseUrl.trimEnd('/') + "/")
@@ -121,10 +129,11 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
         check(http.delete("session/$id").status.isSuccess()) { "delete failed" }
     }
 
-    suspend fun prompt(id: String, text: String, model: ModelRef?) {
+    suspend fun prompt(id: String, text: String, model: ModelRef?, agent: String? = null) {
         val body = buildJsonObject {
             putJsonArray("parts") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
             if (model != null) putJsonObject("model") { put("providerID", model.providerId); put("modelID", model.modelId) }
+            if (agent != null) put("agent", agent)
         }
         val res = http.post("session/$id/prompt_async") { jsonBody(body) }
         check(res.status.isSuccess()) { "prompt failed: ${res.status} ${res.bodyAsText().take(300)}" }
@@ -230,7 +239,36 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                 val source = answeredBy.remove(id) ?: "keyboard"
                 listOf(Draft(sid, EventType.APPROVAL_RESOLVED, toData(ApprovalResolved(id, p.str("reply") ?: "", source))))
             }
-            else -> emptyList()
+            in quiet -> emptyList()
+            else -> listOf(Draft(sid, EventType.OC_EVENT, e))
+        }
+    }
+
+    /** OpenCode events the phone has no use for. */
+    private val quiet = setOf("server.heartbeat", "server.connected", "plugin.added", "catalog.updated", "message.part.removed")
+
+    /**
+     * Forwards one phone request to OpenCode as is, so the app can use every route OpenCode has.
+     * The SSE streams are left out (the bridge already streams), and so are permission replies, which must go
+     * through the bridge's WebSocket so the audit log and allow rules see them.
+     */
+    suspend fun proxy(method: HttpMethod, path: String, query: String, body: ByteArray, type: ContentType?): Pair<HttpStatusCode, ByteArray> {
+        if (path.matches(Regex("""(api/)?(global/)?event|.*permissions?/[^/]+(/reply)?"""))) {
+            return HttpStatusCode.Forbidden to """{"error":"Not available through the bridge"}""".toByteArray()
+        }
+        val res = http.request(path + if (query.isEmpty()) "" else "?$query") {
+            this.method = method
+            if (body.isNotEmpty()) setBody(io.ktor.http.content.ByteArrayContent(body, type ?: ContentType.Application.Json))
+        }
+        return res.status to res.readRawBytes()
+    }
+
+    /** Pipes a terminal between the phone and an OpenCode PTY, frames untouched both ways. */
+    suspend fun pty(id: String, query: String, phone: io.ktor.websocket.DefaultWebSocketSession) {
+        val ws = baseUrl.trimEnd('/').replaceFirst("http", "ws") + "/pty/$id/connect" + if (query.isEmpty()) "" else "?$query"
+        http.webSocket(ws) {
+            val down = launch { for (f in incoming) phone.outgoing.send(f.copy()) }
+            try { for (f in phone.incoming) outgoing.send(f.copy()) } finally { down.cancel() }
         }
     }
 

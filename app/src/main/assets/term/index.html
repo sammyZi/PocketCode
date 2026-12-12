@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #t { position: absolute; inset: 4px 6px 0 6px; }
+</style>
+</head>
+<body>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+  // xterm.js renders the OpenCode PTY; Kotlin owns the (pinned TLS) socket and talks to this page through `Android`.
+  const term = new Terminal({
+    fontFamily: 'monospace', fontSize: 13, cursorBlink: true, scrollback: 5000, allowProposedApi: true,
+    theme: { // Nord
+      background: '#000000', foreground: '#D8DEE9', cursor: '#88C0D0', selectionBackground: '#434C5E',
+      black: '#3B4252', red: '#BF616A', green: '#A3BE8C', yellow: '#EBCB8B', blue: '#81A1C1', magenta: '#B48EAD', cyan: '#88C0D0', white: '#E5E9F0',
+      brightBlack: '#4C566A', brightRed: '#BF616A', brightGreen: '#A3BE8C', brightYellow: '#EBCB8B', brightBlue: '#81A1C1',
+      brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4',
+    },
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('t'));
+  term.onData(d => Android.input(d));
+  term.onResize(s => Android.resize(s.cols, s.rows));
+  const decoder = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  window.w = (b64) => term.write(decoder(b64));
+  window.reset = () => term.reset();
+  window.setFont = (px) => { term.options.fontSize = px; fit.fit(); };
+  new ResizeObserver(() => fit.fit()).observe(document.getElementById('t'));
+  fit.fit();
+  term.focus();
+  Android.ready(term.cols, term.rows);
+</script>
+</body>
+</html>

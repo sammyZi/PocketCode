@@ -94,6 +94,16 @@ import dev.pocketcode.app.NoticeItem
 import dev.pocketcode.app.TextItem
 import dev.pocketcode.app.ToolItem
 import dev.pocketcode.app.app
+import dev.pocketcode.app.OcAgent
+import dev.pocketcode.app.OcCommand
+import dev.pocketcode.app.OcSession
+import dev.pocketcode.app.builtinCommands
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import dev.pocketcode.protocol.ModelRef
 import dev.pocketcode.protocol.ToolCall
 import dev.pocketcode.protocol.ToolStatus
@@ -101,7 +111,15 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: () -> Unit) {
+fun ChatScreen(
+    serverId: String,
+    sessionId: String,
+    onBack: () -> Unit,
+    onDiff: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    onFiles: () -> Unit,
+    onTerminal: () -> Unit,
+) {
     val app = LocalContext.current.app
     val client = app.clients.collectAsState().value[serverId] ?: return onBack()
     val chat = client.chats.collectAsState().value[sessionId] ?: ChatState()
@@ -113,6 +131,13 @@ fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: 
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     var picking by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    var children by remember { mutableStateOf<List<OcSession>?>(null) }
+    val commands by client.commands.collectAsState()
+    val agents by client.agents.collectAsState()
+    val agent = client.agentChoice.collectAsState().value[sessionId]
+    val clipboard = LocalClipboardManager.current
 
     DisposableEffect(sessionId) {
         app.visibleSession = sessionId
@@ -120,6 +145,30 @@ fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: 
     }
     LaunchedEffect(sessionId) { runCatching { client.open(sessionId) }.onFailure { snack.showSnackbar("Couldn't load history: ${it.message}") } }
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { snack.showSnackbar(it.message ?: "Failed") } }
+    fun share() = act {
+        val url = client.share(sessionId) ?: return@act snack.showSnackbar("Shared, but OpenCode returned no link").let { }
+        clipboard.setText(AnnotatedString(url))
+        snack.showSnackbar("Share link copied")
+    }
+
+    /** The composer speaks TUI: `!cmd` runs in the shell, `/name args` runs a command, anything else is a prompt. */
+    fun send(text: String) = act {
+        if (text.startsWith("!")) return@act client.shell(sessionId, text.drop(1).trim())
+        if (!text.startsWith("/")) return@act client.prompt(sessionId, text)
+        val name = text.drop(1).substringBefore(' ')
+        val args = text.substringAfter(' ', "").trim()
+        when (name) {
+            "compact" -> client.compact(sessionId)
+            "undo" -> client.undo(sessionId)
+            "redo" -> client.redo(sessionId)
+            "share" -> share()
+            "unshare" -> { client.unshare(sessionId); snack.showSnackbar("No longer shared") }
+            "models" -> picking = true
+            "agents" -> sheet = "agents"
+            in commands.map { it.name } -> client.command(sessionId, name, args)
+            else -> client.prompt(sessionId, text)
+        }
+    }
 
     val chatHaze = rememberHazeState()
     val density = LocalDensity.current
@@ -146,9 +195,33 @@ fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: 
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
                 actions = {
+                    IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
                     IconButton(onClick = onDiff) {
                         BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
                             Icon(painterResource(Lucide.drawable.lucide_ic_file_diff), "Changed files")
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "Session actions") }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            @Composable
+                            fun Item(label: String, icon: Int, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
+                                text = { Text(label) },
+                                leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp)) },
+                                enabled = enabled,
+                                onClick = { menu = false; onClick() },
+                            )
+                            Item("To-dos" + if (chat.todos.isEmpty()) "" else " (${chat.todos.count { it.status == "completed" }}/${chat.todos.size})", Lucide.drawable.lucide_ic_list_todo) { sheet = "todos" }
+                            Item("Sub-agents", Lucide.drawable.lucide_ic_bot) {
+                                sheet = "children"; children = null
+                                act { children = client.children(sessionId) }
+                            }
+                            Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
+                            Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
+                            Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
+                            Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { act { client.undo(sessionId) } }
+                            Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { act { client.redo(sessionId) } }
+                            Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
                         }
                     }
                 },
@@ -168,16 +241,22 @@ fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: 
                     Modifier.widthIn(max = Space.maxContent).padding(horizontal = Space.s).padding(top = Space.s).animateContentSize(),
                     verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
+                    chat.questions.forEach { q ->
+                        QuestionCard(q, online) { answers -> act { client.answer(sessionId, q, answers) } }
+                    }
                     chat.approvals.forEach { a ->
                         ApprovalCard(a, online, client.server.name) { d -> act { client.respond(sessionId, a.approvalId, d) } }
                     }
                     Composer(
                         model = choice?.let { c -> client.models.value.firstOrNull { it.providerId == c.providerId && it.modelId == c.modelId }?.name ?: c.modelId },
+                        agent = agent ?: agents.firstOrNull()?.name ?: "build",
+                        commands = builtinCommands + commands,
                         enabled = online,
                         busy = chat.busy,
                         onModel = { picking = true },
+                        onAgent = { sheet = "agents" },
                         onStop = { act { client.interrupt(sessionId) } },
-                        onSend = { text -> act { client.prompt(sessionId, text) } },
+                        onSend = ::send,
                     )
                 }
             }
@@ -185,6 +264,14 @@ fun ChatScreen(serverId: String, sessionId: String, onBack: () -> Unit, onDiff: 
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomH))
     }
 
+    when (sheet) {
+        "todos" -> TodoSheet(chat.todos) { sheet = null }
+        "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
+        "agents" -> AgentSheet(agents, agent) { picked ->
+            if (picked != null) client.agentChoice.value += (sessionId to picked)
+            sheet = null
+        }
+    }
     if (picking) ModelSheet(client, choice, onDismiss = { picking = false }) { ref ->
         client.modelChoice.value = client.modelChoice.value.let { if (ref == null) it - sessionId else it + (sessionId to ref) }
         picking = false
@@ -299,20 +386,40 @@ private fun Expandable(modifier: Modifier, label: String, text: String, mono: Bo
  * surfaceContainerHigh card. The button is Send when there is text and Stop while the agent works.
  */
 @Composable
-private fun Composer(model: String?, enabled: Boolean, busy: Boolean, onModel: () -> Unit, onStop: () -> Unit, onSend: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
+private fun Composer(
+    model: String?,
+    agent: String,
+    commands: List<OcCommand>,
+    enabled: Boolean,
+    busy: Boolean,
+    onModel: () -> Unit,
+    onAgent: () -> Unit,
+    onStop: () -> Unit,
+    onSend: (String) -> Unit,
+) {
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val text = field.text
     val c = MaterialTheme.colorScheme
     val stop = busy && text.isBlank()
+    val shell = text.startsWith("!")
+    val matches = remember(text, commands) {
+        if (!text.startsWith("/") || ' ' in text) emptyList()
+        else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
+    }
     Column(
         Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainerHigh)
-            .border(1.dp, c.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(28.dp)).padding(Space.s),
+            .border(1.dp, (if (shell) c.tertiary else c.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
+        if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->
+            val t = "/${cmd.name} "
+            field = TextFieldValue(t, TextRange(t.length))
+        }
         TextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text(if (busy) "Add a follow-up…" else "Ask the agent to do something") },
+            value = field,
+            onValueChange = { field = it },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (shell || text.startsWith("/")) Mono else null),
+            placeholder = { Text(if (busy) "Add a follow-up…" else "Ask, /command or !shell") },
             maxLines = 6,
-            textStyle = MaterialTheme.typography.bodyLarge,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
@@ -333,11 +440,21 @@ private fun Composer(model: String?, enabled: Boolean, busy: Boolean, onModel: (
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
             }
+            Spacer(Modifier.size(Space.s))
+            val agentChip = remember { MutableInteractionSource() }
+            Row(
+                Modifier.pressScale(agentChip).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape)
+                    .clickable(interactionSource = agentChip, indication = LocalIndication.current, onClick = onAgent)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (shell) "shell" else agent, fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = if (shell) c.tertiary else c.onSurfaceVariant, maxLines = 1)
+            }
             Spacer(Modifier.weight(1f))
             val source = remember { MutableInteractionSource() }
             FilledIconButton(
                 enabled = enabled && (stop || text.isNotBlank()),
-                onClick = { if (stop) onStop() else { onSend(text.trim()); text = "" } },
+                onClick = { if (stop) onStop() else { onSend(text.trim()); field = TextFieldValue("") } },
                 interactionSource = source,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = animateColorAsState(if (stop) c.errorContainer else c.primary, label = "act").value,
@@ -382,6 +499,24 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, onDismiss: () -
                 )
             }
             if (models.isEmpty()) item { Text("No models reported by the bridge yet.", Modifier.padding(Space.m)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgentSheet(agents: List<OcAgent>, current: String?, onPick: (String?) -> Unit) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
+    Text("Agent", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+    LazyColumn(Modifier.padding(bottom = Space.l)) {
+        items(agents, key = { it.name }) { a ->
+            ListItem(
+                headlineContent = { Text(a.name, fontFamily = Mono) },
+                supportingContent = a.description?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+                trailingContent = if (a.name == (current ?: agents.firstOrNull()?.name)) {
+                    { Icon(painterResource(Lucide.drawable.lucide_ic_check), "Current") }
+                } else null,
+                modifier = Modifier.clickable { onPick(a.name) },
+            )
         }
     }
 }

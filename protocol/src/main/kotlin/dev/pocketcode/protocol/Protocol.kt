@@ -41,6 +41,8 @@ object EventType {
     const val USAGE_UPDATED = "usage.updated"
     const val ERROR = "error"
     const val HEARTBEAT = "heartbeat"
+    /** Any other OpenCode event, passed through as `{type, properties}` (questions, todos, PTYs, MCP, LSP, ...). */
+    const val OC_EVENT = "oc.event"
 }
 
 /**
@@ -121,7 +123,7 @@ object CommandType {
 
 @Serializable data class Resume(val lastEventId: Long, val epoch: String? = null)
 
-@Serializable data class Prompt(val text: String, val model: ModelRef? = null)
+@Serializable data class Prompt(val text: String, val model: ModelRef? = null, val agent: String? = null)
 
 @Serializable data class ApprovalRespond(val approvalId: String, val decision: String)
 

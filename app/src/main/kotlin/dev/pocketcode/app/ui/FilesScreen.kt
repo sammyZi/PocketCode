@@ -1,0 +1,235 @@
+package dev.pocketcode.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.R as Lucide
+import dev.pocketcode.app.FileContent
+import dev.pocketcode.app.FileNode
+import dev.pocketcode.app.FileStatus
+import dev.pocketcode.app.app
+import dev.pocketcode.app.parseDiff
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.URLEncoder
+
+private fun enc(s: String) = URLEncoder.encode(s, Charsets.UTF_8)
+
+private data class Hit(val path: String, val line: Int?, val text: String?)
+
+/** The project's files through OpenCode: browse, read, see git changes, search names and text. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
+    val client = LocalContext.current.app.clients.collectAsState().value[serverId] ?: return onBack()
+    val dir = remember { client.dirOf(sessionId) }
+    val scope = rememberCoroutineScope()
+    var path by remember { mutableStateOf("") }
+    var nodes by remember { mutableStateOf<List<FileNode>?>(null) }
+    var changes by remember { mutableStateOf<Map<String, FileStatus>>(emptyMap()) }
+    var open by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var textSearch by remember { mutableStateOf(false) }
+    var hits by remember { mutableStateOf<List<Hit>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { runCatching { changes = client.ocGet<List<FileStatus>>("file/status", dir).associateBy { it.path } } }
+    LaunchedEffect(path) {
+        nodes = null
+        runCatching { nodes = client.ocGet<List<FileNode>>("file?path=${enc(path.ifEmpty { "." })}", dir).sortedWith(compareBy({ it.type != "directory" }, { it.name.lowercase() })) }
+            .onFailure { error = it.message }
+    }
+    fun search() = scope.launch {
+        if (query.isBlank()) { hits = null; return@launch }
+        hits = null
+        runCatching {
+            hits = if (textSearch) {
+                client.oc("find?pattern=${enc(query)}", directory = dir).jsonArray.take(200).map {
+                    val o = it.jsonObject
+                    Hit(
+                        o["path"]?.jsonObject?.get("text")?.jsonPrimitive?.content.orEmpty(),
+                        o["line_number"]?.jsonPrimitive?.content?.toIntOrNull(),
+                        o["lines"]?.jsonObject?.get("text")?.jsonPrimitive?.content?.trim(),
+                    )
+                }
+            } else {
+                client.ocGet<List<String>>("find/file?query=${enc(query)}&dirs=false&limit=100", dir).map { Hit(it, null, null) }
+            }
+        }.onFailure { error = it.message }
+    }
+
+    BackHandler(open != null || path.isNotEmpty() || hits != null) {
+        when {
+            open != null -> open = null
+            hits != null -> { hits = null; query = "" }
+            else -> path = path.substringBeforeLast('/', "")
+        }
+    }
+
+    open?.let { return FileViewer(client, dir, it, changes[it]) { open = null } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Files")
+                        Text(path.ifEmpty { dir ?: "/" }, style = MaterialTheme.typography.labelMedium, fontFamily = Mono, maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+            )
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth()) {
+                item {
+                    Column(Modifier.padding(horizontal = Space.m, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                        OutlinedTextField(
+                            query, { query = it },
+                            placeholder = { Text(if (textSearch) "Search text in files" else "Find a file by name") },
+                            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_search), null) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { search() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                            FilterChip(!textSearch, { textSearch = false; search() }, label = { Text("File names") })
+                            FilterChip(textSearch, { textSearch = true; search() }, label = { Text("Text") })
+                        }
+                    }
+                }
+                error?.let { item { Text(it, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error) } }
+                val h = hits
+                if (h != null) {
+                    if (h.isEmpty()) item { Text("No matches.", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(h) { hit ->
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                            headlineContent = { Text(hit.path + (hit.line?.let { ":$it" } ?: ""), fontFamily = Mono, maxLines = 1, overflow = TextOverflow.StartEllipsis) },
+                            supportingContent = hit.text?.let { { Text(it, fontFamily = Mono, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+                            modifier = Modifier.clickable { open = hit.path },
+                        )
+                    }
+                } else {
+                    if (nodes == null) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(nodes.orEmpty(), key = { it.path }) { n ->
+                        val dirNode = n.type == "directory"
+                        val change = changes[n.path] ?: if (dirNode) changes.values.firstOrNull { it.path.startsWith(n.path + "/") } else null
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                            leadingContent = {
+                                Icon(painterResource(if (dirNode) Lucide.drawable.lucide_ic_folder else Lucide.drawable.lucide_ic_file), null, Modifier.size(20.dp),
+                                    tint = if (n.ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant)
+                            },
+                            headlineContent = { Text(n.name, fontFamily = Mono, color = if (n.ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface) },
+                            trailingContent = change?.let { c -> { ChangeMark(c, dirNode) } },
+                            modifier = Modifier.clickable { if (dirNode) path = n.path else open = n.path },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangeMark(c: FileStatus, dir: Boolean) {
+    val (mark, color) = when (c.status) {
+        "added" -> "A" to MaterialTheme.colorScheme.primary
+        "deleted" -> "D" to MaterialTheme.colorScheme.error
+        else -> "M" to MaterialTheme.colorScheme.tertiary
+    }
+    Text(if (dir) "•" else mark, fontFamily = Mono, color = color, style = MaterialTheme.typography.labelLarge)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, path: String, change: FileStatus?, onBack: () -> Unit) {
+    var file by remember { mutableStateOf<FileContent?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var showDiff by remember { mutableStateOf(false) }
+    LaunchedEffect(path) { runCatching { file = client.ocGet<FileContent>("file/content?path=${enc(path)}", dir) }.onFailure { error = it.message } }
+    val lines = remember(file) { file?.content?.lines().orEmpty() }
+    val diff = remember(file) { file?.diff?.takeIf { it.isNotBlank() }?.let(::parseDiff) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(path.substringAfterLast('/'), fontFamily = Mono, maxLines = 1) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                actions = {
+                    if (diff != null) FilterChip(showDiff, { showDiff = !showDiff },
+                        label = { Text(change?.let { "+${it.added} −${it.removed}" } ?: "Changes") }, modifier = Modifier.padding(end = Space.s))
+                },
+            )
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            when {
+                error != null -> Text(error!!, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error)
+                file == null -> Text("Loading…", Modifier.padding(Space.m))
+                file!!.type == "binary" -> Text("Binary file, not shown.", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                showDiff && diff != null -> LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) { items(diff) { DiffRow(it) } }
+                else -> SelectionContainer {
+                    // ponytail: one Text per line in a lazy list; fine for source files, slow for multi-MB logs.
+                    LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                        val width = lines.size.toString().length
+                        itemsIndexed(lines) { i, l ->
+                            Row {
+                                Text((i + 1).toString().padStart(width), fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = Space.s, end = Space.m))
+                                Text(l, fontFamily = Mono, style = MaterialTheme.typography.bodySmall, softWrap = false, modifier = Modifier.padding(end = Space.m))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
