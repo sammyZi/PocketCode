@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.PocketCode" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#ECEFF4</item>
+        <item name="android:windowBackground">@drawable/splash</item>
     </style>
 </resources>

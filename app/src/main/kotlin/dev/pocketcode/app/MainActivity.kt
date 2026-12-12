@@ -49,6 +49,7 @@ class MainActivity : FragmentActivity() {
         handle(intent)
         if (!hasLocalNetwork()) lifecycleScope.launch { if (app.store.servers.first().isNotEmpty()) askLan.launch(LOCAL_NETWORK) }
         val auth = Auth { reason, onOk -> authenticate(reason, onOk) }
+        window.setBackgroundDrawableResource(R.color.splash_background) // the splash logo shouldn't show through fades (Android 8–11)
         setContent {
             val prefs by app.store.prefs.collectAsState(initial = Prefs())
             PocketTheme(prefs.theme, prefs.dynamicColor) {

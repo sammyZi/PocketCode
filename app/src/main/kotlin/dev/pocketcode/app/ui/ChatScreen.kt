@@ -1,5 +1,7 @@
 package dev.pocketcode.app.ui
 
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -342,33 +344,57 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
         }
         return
     }
-    // reverseLayout flips the list, so the composer's padding is the "top" here and vice versa.
-    LazyColumn(
-        modifier,
-        state = list,
-        reverseLayout = true,
-        verticalArrangement = Arrangement.spacedBy(Space.s),
-        contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
-    ) {
-        if (chat.busy) item(key = "activity") { ActivityLine(items.firstOrNull(), Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
-        items(items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem(placementSpec = null)) { ItemView(it, onHold) } }
+    // While the agent is thinking, its live reasoning folds into the activity line: one "Thinking" row, not two.
+    val thinking = (items.firstOrNull() as? TextItem)?.takeIf { chat.busy && it.reasoning }
+    val scope = rememberCoroutineScope()
+    val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+    Box(modifier) {
+        // reverseLayout flips the list, so the composer's padding is the "top" here and vice versa.
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = list,
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
+        ) {
+            if (chat.busy) item(key = "activity") { ActivityLine(items.firstOrNull(), thinking?.text, Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
+            items(if (thinking != null) items.drop(1) else items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem(placementSpec = null)) { ItemView(it, onHold) } }
+        }
+        // Scrolled up into the history: one tap back to the newest message.
+        AnimatedVisibility(
+            away, enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding() + Space.s),
+        ) {
+            SmallFloatingActionButton(
+                onClick = { scope.launch { list.animateScrollToItem(0) } },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = CircleShape,
+            ) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_down), "Jump to the newest message", Modifier.size(20.dp)) }
+        }
     }
 }
 
 /** What the agent is doing right now, Claude Code style: a turning star, a verb and the seconds so far. */
 @Composable
-private fun ActivityLine(latest: Item?, modifier: Modifier) {
+private fun ActivityLine(latest: Item?, reasoning: String?, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
     val glyphs = "·✢✳✶✻✽✻✶✳✢"
     var tick by remember { mutableStateOf(0) }
     val start = remember { System.currentTimeMillis() }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(120); tick++ } }
     val secs = (System.currentTimeMillis() - start) / 1000
     val cs = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
-        Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
+    Column(modifier.fillMaxWidth().then(if (reasoning != null) Modifier.clickable { open = !open } else Modifier).animateContentSize()) {
+        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
+            Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
+            if (reasoning != null) Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), "Show thinking",
+                Modifier.padding(start = 4.dp).size(16.dp), tint = cs.onSurfaceVariant)
+        }
+        if (open && reasoning != null) Text(reasoning, Modifier.padding(start = 22.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
     }
 }
 
@@ -492,8 +518,14 @@ private fun Composer(
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var files by remember { mutableStateOf<List<Attachment>>(emptyList()) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    // Sending puts the keyboard away so the reply has the screen.
+    fun sent() { field = TextFieldValue(""); files = emptyList(); keyboard?.hide(); focus.clearFocus() }
     val context = LocalContext.current
-    // Voice typing through the system's own recogniser: no microphone permission, works offline where the phone does.
+    // Voice typing in place (VoiceRecorder); the system's recogniser dialog only where no recognition service is listed.
+    var recording by remember { mutableStateOf(false) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) recording = true }
     val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return@rememberLauncherForActivityResult
         val t = field.text.let { if (it.isBlank()) heard else it.trimEnd() + " " + heard }
@@ -515,7 +547,7 @@ private fun Composer(
         Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass()
             .border(if (plan && !shell) 1.5.dp else 1.dp, when { shell -> c.tertiary; plan -> PlanYellow; else -> c.outlineVariant.copy(alpha = 0.5f) }, RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
-        if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->
+        if (matches.isNotEmpty() && !recording) CommandPalette(matches) { cmd ->
             val t = "/${cmd.name} "
             field = TextFieldValue(t, TextRange(t.length))
         }
@@ -529,6 +561,12 @@ private fun Composer(
                 )
             }
         }
+        if (recording) VoiceRecorder(onCancel = { recording = false }) { heard, sendNow ->
+            recording = false
+            val t = if (field.text.isBlank()) heard else field.text.trimEnd() + " " + heard
+            if (sendNow && (t.isNotBlank() || files.isNotEmpty())) { onSend(t.trim(), files); sent() }
+            else field = TextFieldValue(t, TextRange(t.length))
+        } else {
         TextField(
             value = field,
             onValueChange = { field = it },
@@ -574,7 +612,11 @@ private fun Composer(
                 Icon(painterResource(Lucide.drawable.lucide_ic_paperclip), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             IconButton(onClick = {
-                runCatching {
+                val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (android.speech.SpeechRecognizer.isRecognitionAvailable(context)) {
+                    if (granted) recording = true else askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                } else runCatching {
                     listen.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Tell the agent what to do"))
@@ -585,7 +627,7 @@ private fun Composer(
             val source = remember { MutableInteractionSource() }
             FilledIconButton(
                 enabled = enabled && (stop || text.isNotBlank() || files.isNotEmpty()),
-                onClick = { if (stop) onStop() else { onSend(text.trim(), files); field = TextFieldValue(""); files = emptyList() } },
+                onClick = { if (stop) onStop() else { onSend(text.trim(), files); sent() } },
                 interactionSource = source,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = animateColorAsState(if (stop) c.errorContainer else c.primary, label = "act").value,
@@ -598,6 +640,7 @@ private fun Composer(
                     else Icon(painterResource(Lucide.drawable.lucide_ic_arrow_up), "Send", Modifier.size(22.dp))
                 }
             }
+        }
         }
     }
 }

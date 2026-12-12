@@ -61,11 +61,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -77,11 +77,11 @@ import kotlin.math.absoluteValue
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Nord, light: Snow Storm paper, Polar Night ink, one Frost/Aurora accent per page.
-private val Paper = Color(0xFFECEFF4)
-private val Ink = Color(0xFF2E3440)
-private val Muted = Color(0xFF4C566A)
-private val Card = Color(0xFFFFFFFF)
+// Nord, following the app's theme. Light: Snow Storm paper, Polar Night ink. Dark: the app's black, Snow Storm ink.
+private val LocalDark = staticCompositionLocalOf { false }
+private val Paper @Composable get() = if (LocalDark.current) Color(0xFF000000) else Color(0xFFECEFF4)
+private val Ink @Composable get() = if (LocalDark.current) Color(0xFFECEFF4) else Color(0xFF2E3440)
+private val Muted @Composable get() = if (LocalDark.current) Color(0xFFA9B1C1) else Color(0xFF4C566A)
 
 private data class Page(
     val eyebrow: String,
@@ -102,15 +102,20 @@ private val pages = listOf(
 )
 
 /**
- * Light, illustrated onboarding in Nord: an Open Doodles character (CC0) tinted with the page's accent, on a
+ * Illustrated onboarding in Nord, light or dark with the app: an Open Doodles character (CC0) tinted with the page's accent, on a
  * slowly breathing blob, with a small card cut from the real UI so each promise has something concrete next to it.
  */
 @Composable
 fun OnboardingScreen(onDone: () -> Unit) {
     val pager = rememberPagerState { pages.size }
-    val scope = rememberCoroutineScope()
     val last = pager.currentPage == pages.lastIndex
 
+    CompositionLocalProvider(LocalDark provides (MaterialTheme.colorScheme.background.luminance() < 0.5f)) { Pages(pager, last, onDone) }
+}
+
+@Composable
+private fun Pages(pager: PagerState, last: Boolean, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize().background(Paper)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.s, top = Space.s), verticalAlignment = Alignment.CenterVertically) {
@@ -160,8 +165,7 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
         }
         // A few lines from the real UI, straight on the paper under the art.
         Snippet(
-            p.accent, visible = pager.settledPage == index,
-            modifier = Modifier.height(96.dp).graphicsLayer { translationX = offset() * size.width * 0.15f },
+            modifier = Modifier.graphicsLayer { translationX = offset() * size.width * 0.15f },
             lines = when (index) { 0 -> doneLines(p.accent); 1 -> approveLines(p.accent); else -> pairedLines(p.accent) },
         )
         Spacer(Modifier.height(Space.l))
@@ -207,6 +211,7 @@ private fun Illustration(p: Page, modifier: Modifier) {
 
 @Composable
 private fun Progress(pager: PagerState, modifier: Modifier) {
+    val ink = Ink
     Row(
         modifier.semantics { contentDescription = "Step ${pager.currentPage + 1} of ${pager.pageCount}" },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -216,36 +221,23 @@ private fun Progress(pager: PagerState, modifier: Modifier) {
                 Modifier.weight(1f).height(3.dp).drawBehind {
                     val fill = (pager.currentPage + pager.currentPageOffsetFraction - i + 1).coerceIn(0f, 1f)
                     val r = CornerRadius(size.height)
-                    drawRoundRect(Ink.copy(alpha = 0.12f), cornerRadius = r)
-                    drawRoundRect(Ink, size = Size(size.width * fill, size.height), cornerRadius = r)
+                    drawRoundRect(ink.copy(alpha = 0.12f), cornerRadius = r)
+                    drawRoundRect(ink, size = Size(size.width * fill, size.height), cornerRadius = r)
                 },
             )
         }
     }
 }
 
-/**
- * Lines from the real UI set straight on the paper, no box: they arrive one by one when the page comes into view,
- * the way a run streams in on the phone.
- */
+/** Lines from the real UI set straight on the paper, no box, all shown at once. */
 @Composable
-private fun Snippet(accent: Color, visible: Boolean, modifier: Modifier, lines: List<@Composable () -> Unit>) {
-    var shown by remember { mutableIntStateOf(0) }
-    LaunchedEffect(visible) {
-        if (!visible) return@LaunchedEffect
-        for (i in shown until lines.size) { delay(if (i == 0) 250 else 420); shown = i + 1 }
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        lines.forEachIndexed { i, line ->
-            AnimatedVisibility(i < shown, enter = fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 2 }) { line() }
-        }
-    }
-}
+private fun Snippet(modifier: Modifier, lines: List<@Composable () -> Unit>) =
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) { lines.forEach { it() } }
 
-// Aurora green and red, darkened enough to read on Snow Storm paper.
-private val Added = Color(0xFF4E7F3A)
-private val Removed = Color(0xFFB0464F)
-private val Frost = Color(0xFF5E81AC)
+// Aurora green and red: darkened to read on Snow Storm paper, as they are on black.
+private val Added @Composable get() = if (LocalDark.current) Color(0xFFA3BE8C) else Color(0xFF4E7F3A)
+private val Removed @Composable get() = if (LocalDark.current) Color(0xFFD08770) else Color(0xFFB0464F)
+private val Frost @Composable get() = if (LocalDark.current) Color(0xFF88C0D0) else Color(0xFF5E81AC)
 
 /** A tool that finished: a small filled check, the tool's name, what it touched, then its result. */
 @Composable

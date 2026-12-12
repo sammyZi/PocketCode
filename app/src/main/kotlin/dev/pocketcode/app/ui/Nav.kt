@@ -130,7 +130,7 @@ fun AppNav(pending: MutableStateFlow<Pending?>) {
     val prefs by app.store.prefs.collectAsState(initial = null)
     val ready = prefs ?: return // first DataStore read; a blank frame beats flashing onboarding at a returning user
     AnimatedContent(ready.onboarded, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "root") { onboarded ->
-        if (onboarded) Main(pending) else PocketTheme(ThemeMode.LIGHT, ready.dynamicColor) { OnboardingScreen(onDone = { app.scope.launch { app.store.setOnboarded() } }) }
+        if (onboarded) Main(pending) else PocketTheme(ready.theme, ready.dynamicColor) { OnboardingScreen(onDone = { app.scope.launch { app.store.setOnboarded() } }) }
     }
 }
 

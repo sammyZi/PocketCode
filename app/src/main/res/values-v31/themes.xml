@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.PocketCode" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <!-- Android 12+ splash: the mark on a Polar Night disc, on the app background. -->
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#2E3440</item>
+    </style>
+</resources>
