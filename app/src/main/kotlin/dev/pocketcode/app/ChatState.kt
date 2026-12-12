@@ -1,0 +1,109 @@
+package dev.pocketcode.app
+
+import dev.pocketcode.protocol.ApprovalRequested
+import dev.pocketcode.protocol.ApprovalResolved
+import dev.pocketcode.protocol.DiffUpdated
+import dev.pocketcode.protocol.ErrorData
+import dev.pocketcode.protocol.Event
+import dev.pocketcode.protocol.EventType
+import dev.pocketcode.protocol.FileDiff
+import dev.pocketcode.protocol.MessageDelta
+import dev.pocketcode.protocol.MessageFinal
+import dev.pocketcode.protocol.ProtocolJson
+import dev.pocketcode.protocol.SessionStatus
+import dev.pocketcode.protocol.ToolCall
+import dev.pocketcode.protocol.Usage
+import dev.pocketcode.protocol.payload
+
+sealed interface Item { val key: String }
+data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false) : Item
+data class ToolItem(override val key: String, val call: ToolCall) : Item
+data class NoticeItem(override val key: String, val text: String) : Item
+
+/** Everything one chat screen shows, rebuilt from unified events by [reduce]. */
+data class ChatState(
+    val items: List<Item> = emptyList(),
+    val busy: Boolean = false,
+    val approvals: List<ApprovalRequested> = emptyList(),
+    val diff: List<FileDiff> = emptyList(),
+    val usage: Usage? = null,
+)
+
+fun ChatState.reduce(e: Event): ChatState = when (e.type) {
+    EventType.MESSAGE_DELTA -> {
+        val d = e.payload<MessageDelta>()
+        val base = if (d.role == "user") dropLocal(d.text) else this
+        base.upsert(TextItem(d.partId, d.role, d.text, d.reasoning))
+    }
+    EventType.TOOL_CALL -> e.payload<ToolCall>().let { upsert(ToolItem(it.partId, it)) }
+    EventType.MESSAGE_FINAL -> {
+        val f = e.payload<MessageFinal>()
+        val usage = e.data["usage"]?.let { ProtocolJson.decodeFromJsonElement(Usage.serializer(), it) } ?: usage
+        val withUsage = copy(usage = usage)
+        if (f.error != null) withUsage.upsert(NoticeItem("final-${f.messageId}", f.error!!)) else withUsage
+    }
+    EventType.SESSION_STATUS -> copy(busy = e.payload<SessionStatus>().busy)
+    EventType.APPROVAL_REQUESTED -> e.payload<ApprovalRequested>().let { a -> copy(approvals = approvals.filterNot { it.approvalId == a.approvalId } + a) }
+    EventType.APPROVAL_RESOLVED -> e.payload<ApprovalResolved>().let { r -> copy(approvals = approvals.filterNot { it.approvalId == r.approvalId }) }
+    EventType.DIFF_UPDATED -> copy(diff = e.payload<DiffUpdated>().files)
+    EventType.ERROR -> upsert(NoticeItem("error-${e.id}-${e.ts}", e.payload<ErrorData>().message))
+    else -> this
+}
+
+fun ChatState.withLocalPrompt(text: String) = copy(items = items + TextItem("local-${System.nanoTime()}", "user", text, local = true), busy = true)
+
+/** Removes the optimistic copy of a prompt once the agent echoes it back. */
+private fun ChatState.dropLocal(text: String): ChatState {
+    val i = items.indexOfFirst { it is TextItem && it.local && it.text.trim() == text.trim() }
+    return if (i < 0) this else copy(items = items.toMutableList().apply { removeAt(i) })
+}
+
+// ponytail: linear search from the end; updates land near the end, so this stays cheap until sessions get huge.
+private fun ChatState.upsert(item: Item): ChatState {
+    val i = items.indexOfLast { it.key == item.key }
+    return copy(items = if (i < 0) items + item else items.toMutableList().also { it[i] = item })
+}
+
+// ---- unified diff ----
+
+enum class LineKind { ADD, DEL, CTX, HUNK }
+
+/** [hl] is the changed span inside the line, for word-level highlighting (FR-3.1). */
+data class DiffLine(val kind: LineKind, val text: String, val hl: IntRange? = null)
+
+fun parseDiff(patch: String): List<DiffLine> {
+    val lines = patch.lines().dropWhile { !it.startsWith("@@") }.filterNot { it.startsWith("\\ No newline") }
+    val out = lines.map {
+        when {
+            it.startsWith("@@") -> DiffLine(LineKind.HUNK, it)
+            it.startsWith("+") -> DiffLine(LineKind.ADD, it.drop(1))
+            it.startsWith("-") -> DiffLine(LineKind.DEL, it.drop(1))
+            else -> DiffLine(LineKind.CTX, it.drop(1))
+        }
+    }.toMutableList()
+    // Pair each run of deletions with the additions right after it, line by line.
+    var i = 0
+    while (i < out.size) {
+        if (out[i].kind != LineKind.DEL) { i++; continue }
+        val delStart = i
+        while (i < out.size && out[i].kind == LineKind.DEL) i++
+        val addStart = i
+        while (i < out.size && out[i].kind == LineKind.ADD) i++
+        for (k in 0 until minOf(addStart - delStart, i - addStart)) {
+            val (a, b) = changedSpans(out[delStart + k].text, out[addStart + k].text)
+            out[delStart + k] = out[delStart + k].copy(hl = a)
+            out[addStart + k] = out[addStart + k].copy(hl = b)
+        }
+    }
+    return out
+}
+
+/** Common prefix/suffix trim: what is left in each line is what changed. */
+fun changedSpans(old: String, new: String): Pair<IntRange?, IntRange?> {
+    var p = 0
+    while (p < old.length && p < new.length && old[p] == new[p]) p++
+    var s = 0
+    while (s < old.length - p && s < new.length - p && old[old.length - 1 - s] == new[new.length - 1 - s]) s++
+    fun span(len: Int) = (p until len - s).takeUnless { it.isEmpty() }
+    return span(old.length) to span(new.length)
+}

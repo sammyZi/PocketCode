@@ -1,0 +1,110 @@
+package dev.pocketcode.bridge
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import dev.pocketcode.protocol.ProtocolJson
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+
+@Serializable
+data class Device(val name: String, val tokenHash: String, val pairedAt: String)
+
+@Serializable
+data class BridgeState(val devices: List<Device> = emptyList())
+
+/**
+ * One-time pairing token (shown as a QR) exchanged for a long-lived device token.
+ * Only SHA-256 hashes of device tokens are stored on disk.
+ */
+class Pairing(private val file: File) {
+    @Volatile private var state: BridgeState =
+        if (file.exists()) ProtocolJson.decodeFromString(BridgeState.serializer(), file.readText()) else BridgeState()
+
+    @Volatile var pairToken: String = newToken(); private set
+    @Volatile private var pairTokenIssuedAt = System.currentTimeMillis()
+
+    val devices get() = state.devices
+
+    fun rotatePairToken() {
+        pairToken = newToken()
+        pairTokenIssuedAt = System.currentTimeMillis()
+    }
+
+    /** Returns a device token, or null if the pairing token is wrong or older than 10 minutes. */
+    @Synchronized
+    fun pair(token: String, deviceName: String): String? {
+        val fresh = System.currentTimeMillis() - pairTokenIssuedAt < 10 * 60_000
+        if (!fresh || !MessageDigest.isEqual(token.toByteArray(), pairToken.toByteArray())) return null
+        rotatePairToken() // one-time
+        val deviceToken = newToken()
+        state = state.copy(devices = state.devices + Device(deviceName.take(64), hash(deviceToken), java.time.Instant.now().toString()))
+        save()
+        return deviceToken
+    }
+
+    fun isAuthorized(deviceToken: String?): Boolean {
+        if (deviceToken.isNullOrBlank()) return false
+        val h = hash(deviceToken)
+        return state.devices.any { MessageDigest.isEqual(it.tokenHash.toByteArray(), h.toByteArray()) }
+    }
+
+    @Synchronized
+    fun revoke(name: String): Boolean {
+        val before = state.devices.size
+        state = state.copy(devices = state.devices.filterNot { it.name == name })
+        save()
+        return state.devices.size < before
+    }
+
+    fun link(baseUrl: String): String =
+        "pocketcode://pair?u=${URLEncoder.encode(baseUrl, Charsets.UTF_8)}&t=$pairToken"
+
+    private fun save() {
+        file.parentFile.mkdirs()
+        file.writeText(ProtocolJson.encodeToString(BridgeState.serializer(), state))
+    }
+
+    companion object {
+        private val random = SecureRandom()
+
+        fun newToken(): String = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+
+        fun hash(token: String): String =
+            MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        /** Renders a QR code with half-block characters, two modules per text row. */
+        fun qr(text: String): String {
+            val m = QRCodeWriter().encode(
+                text,
+                BarcodeFormat.QR_CODE,
+                0,
+                0,
+                mapOf(EncodeHintType.MARGIN to 2, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L),
+            )
+            return buildString {
+                for (y in 0 until m.height step 2) {
+                    for (x in 0 until m.width) {
+                        val top = m[x, y]
+                        val bottom = y + 1 < m.height && m[x, y + 1]
+                        // Light modules print as blocks so the code reads on dark terminals.
+                        append(
+                            when {
+                                !top && !bottom -> '█'
+                                !top -> '▀'
+                                !bottom -> '▄'
+                                else -> ' '
+                            },
+                        )
+                    }
+                    append('\n')
+                }
+            }
+        }
+    }
+}

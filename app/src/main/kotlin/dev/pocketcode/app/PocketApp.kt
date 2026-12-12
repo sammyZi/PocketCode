@@ -1,0 +1,109 @@
+package dev.pocketcode.app
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.pocketcode.protocol.ApprovalRequested
+import dev.pocketcode.protocol.ErrorData
+import dev.pocketcode.protocol.Event
+import dev.pocketcode.protocol.EventType
+import dev.pocketcode.protocol.SessionStatus
+import dev.pocketcode.protocol.payload
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class PocketApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    lateinit var store: Store; private set
+    val clients = MutableStateFlow<Map<String, BridgeClient>>(emptyMap())
+
+    /** Session whose chat is on screen; it gets no notifications while the app is in front. */
+    @Volatile var visibleSession: String? = null
+
+    private val wasBusy = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    override fun onCreate() {
+        super.onCreate()
+        store = Store(this)
+        createChannels()
+        scope.launch {
+            store.servers.collect { servers ->
+                clients.update { old ->
+                    old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop() }
+                    servers.associate { s ->
+                        s.id to (old[s.id] ?: BridgeClient(s, scope).also { c ->
+                            c.start()
+                            scope.launch { c.events.collect { notify(c, it) } }
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    fun connectAll() = clients.value.values.forEach { it.start() }
+    fun disconnectAll() = clients.value.values.forEach { it.stop() }
+
+    private fun notify(c: BridgeClient, e: Event) {
+        val sid = e.sessionId ?: return
+        val title = c.sessions.value.firstOrNull { it.id == sid }?.title?.ifBlank { null } ?: "Session"
+        val (channel, head, body) = when (e.type) {
+            EventType.APPROVAL_REQUESTED -> e.payload<ApprovalRequested>().let { Triple(CH_APPROVALS, "${it.title} · $title", it.detail) }
+            EventType.SESSION_STATUS -> {
+                val busy = e.payload<SessionStatus>().busy
+                val finished = wasBusy.put(sid, busy) == true && !busy
+                if (!finished) return
+                Triple(CH_ACTIVITY, "Agent finished", title)
+            }
+            EventType.ERROR -> Triple(CH_ACTIVITY, "Agent error · $title", e.payload<ErrorData>().message)
+            else -> return
+        }
+        val inFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        if (inFront && visibleSession == sid) return
+        val open = PendingIntent.getActivity(
+            this,
+            sid.hashCode(),
+            Intent(this, MainActivity::class.java).putExtra(EXTRA_SERVER, c.server.id).putExtra(EXTRA_SESSION, sid)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(head)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(if (channel == CH_APPROVALS) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
+            .build()
+        runCatching { NotificationManagerCompat.from(this).notify(sid.hashCode(), n) } // no-op without POST_NOTIFICATIONS
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_APPROVALS, "Approvals", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_ACTIVITY, "Agent activity", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_LINK, "Connection", NotificationManager.IMPORTANCE_MIN))
+    }
+
+    companion object {
+        const val CH_APPROVALS = "approvals"
+        const val CH_ACTIVITY = "activity"
+        const val CH_LINK = "link"
+        const val EXTRA_SERVER = "server"
+        const val EXTRA_SESSION = "session"
+    }
+}
+
+val Context.app get() = applicationContext as PocketApp

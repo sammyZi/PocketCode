@@ -1,0 +1,95 @@
+package dev.pocketcode.app
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dev.pocketcode.protocol.ProtocolJson
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** A paired bridge. The device token is only ever stored encrypted (FR-5.7). */
+@Serializable
+data class Server(val id: String, val name: String, val url: String, val tokenEnc: String)
+
+private val Context.dataStore by preferencesDataStore("pocketcode")
+private val SERVERS = stringPreferencesKey("servers")
+private val THEME = stringPreferencesKey("theme")
+private val DYNAMIC = booleanPreferencesKey("dynamic")
+private val PALETTE = stringPreferencesKey("palette")
+private val ONBOARDED = booleanPreferencesKey("onboarded")
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+/** Colour palettes: our own, plus three popular editor themes (official hex values). */
+enum class Palette(val label: String) { POCKET("PocketCode"), CATPPUCCIN("Catppuccin"), ROSE_PINE("Rosé Pine"), NORD("Nord") }
+
+data class Prefs(val theme: ThemeMode = ThemeMode.SYSTEM, val dynamicColor: Boolean = false, val palette: Palette = Palette.POCKET, val onboarded: Boolean = false)
+
+class Store(private val context: Context) {
+    val servers: Flow<List<Server>> = context.dataStore.data.map { decode(it[SERVERS]) }
+
+    val prefs: Flow<Prefs> = context.dataStore.data.map { p ->
+        Prefs(
+            theme = p[THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            dynamicColor = p[DYNAMIC] ?: false,
+            palette = p[PALETTE]?.let { runCatching { Palette.valueOf(it) }.getOrNull() } ?: Palette.POCKET,
+            onboarded = p[ONBOARDED] ?: false,
+        )
+    }
+
+    suspend fun setPalette(p: Palette) { context.dataStore.edit { it[PALETTE] = p.name } }
+    suspend fun setTheme(mode: ThemeMode) { context.dataStore.edit { it[THEME] = mode.name } }
+    suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC] = on } }
+    suspend fun setOnboarded() { context.dataStore.edit { it[ONBOARDED] = true } }
+
+    suspend fun add(server: Server) {
+        context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.url == server.url } + server) }
+    }
+
+    suspend fun remove(id: String) {
+        context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.id == id }) }
+    }
+
+    private fun decode(s: String?): List<Server> = s?.let { ProtocolJson.decodeFromString<List<Server>>(it) } ?: emptyList()
+    private fun encode(list: List<Server>) = ProtocolJson.encodeToString(list)
+}
+
+/** AES-GCM with a non-exportable key in the Android Keystore. */
+object Vault {
+    private const val ALIAS = "pocketcode.tokens"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build(),
+            )
+        }.generateKey()
+    }
+
+    fun encrypt(plain: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(c.iv + c.doFinal(plain.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun decrypt(enc: String): String {
+        val bytes = Base64.decode(enc, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12)) }
+        return String(c.doFinal(bytes, 12, bytes.size - 12))
+    }
+}

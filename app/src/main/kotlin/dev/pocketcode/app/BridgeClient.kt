@@ -1,0 +1,228 @@
+package dev.pocketcode.app
+
+import dev.pocketcode.protocol.ApprovalRespond
+import dev.pocketcode.protocol.BridgeInfo
+import dev.pocketcode.protocol.Command
+import dev.pocketcode.protocol.CommandType
+import dev.pocketcode.protocol.CreateSession
+import dev.pocketcode.protocol.Event
+import dev.pocketcode.protocol.EventType
+import dev.pocketcode.protocol.Heartbeat
+import dev.pocketcode.protocol.ModelInfo
+import dev.pocketcode.protocol.ModelRef
+import dev.pocketcode.protocol.PairRequest
+import dev.pocketcode.protocol.PairResponse
+import dev.pocketcode.protocol.Prompt
+import dev.pocketcode.protocol.ProtocolJson
+import dev.pocketcode.protocol.RenameSession
+import dev.pocketcode.protocol.Resume
+import dev.pocketcode.protocol.SessionInfo
+import dev.pocketcode.protocol.payload
+import dev.pocketcode.protocol.toData
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.pingInterval
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.patch
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
+
+sealed interface Link {
+    data object Connecting : Link
+    data object Online : Link
+    data class Offline(val reason: String) : Link
+}
+
+val sharedHttp = HttpClient(OkHttp) {
+    install(WebSockets) { pingInterval = 15.seconds } // a failed ping closes half-open sockets
+    engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS) } }
+}
+
+/** One live link to one bridge: REST for session CRUD, a WebSocket for events and commands. */
+class BridgeClient(val server: Server, private val scope: CoroutineScope) {
+    private val token = Vault.decrypt(server.tokenEnc)
+
+    val link = MutableStateFlow<Link>(Link.Connecting)
+    val sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
+    val chats = MutableStateFlow<Map<String, ChatState>>(emptyMap())
+    val models = MutableStateFlow<List<ModelInfo>>(emptyList())
+    // ponytail: per-session model choice lives in memory; persist it when people ask for it to survive restarts.
+    val modelChoice = MutableStateFlow<Map<String, ModelRef>>(emptyMap())
+    val events = MutableSharedFlow<Event>(extraBufferCapacity = 64)
+    var info: BridgeInfo? = null; private set
+
+    private var socket: DefaultClientWebSocketSession? = null
+    private var job: Job? = null
+    private var lastId = 0L
+    private var epoch: String? = null
+    private val opened = mutableSetOf<String>()
+
+    fun start() {
+        if (job?.isActive == true) return
+        job = scope.launch { loop() }
+    }
+
+    fun stop() {
+        job?.cancel()
+        link.value = Link.Offline("Disconnected")
+    }
+
+    private suspend fun loop() {
+        var backoff = 1_000L
+        while (scope.isActive) {
+            link.value = Link.Connecting
+            val reason = try {
+                sharedHttp.webSocket(urlString = server.url.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
+                    socket = this
+                    send(Command(CommandType.RESUME, data = toData(Resume(lastId, epoch))))
+                    while (true) {
+                        // Heartbeats come every 10 s; silence for 30 s means the link is dead even if TCP says otherwise.
+                        val frame = withTimeoutOrNull(30_000) { incoming.receive() } ?: throw IOException("No heartbeat from bridge")
+                        val e = (frame as? Frame.Text)?.readText()?.let { ProtocolJson.decodeFromString(Event.serializer(), it) } ?: continue
+                        if (e.type == EventType.HEARTBEAT) {
+                            val hb = e.payload<Heartbeat>()
+                            if (link.value != Link.Online) {
+                                link.value = Link.Online
+                                backoff = 1_000L
+                                refreshQuietly()
+                            }
+                            if (hb.resync) { lastId = 0; opened.toList().forEach { reloadQuietly(it) } }
+                            epoch = hb.epoch
+                            continue
+                        }
+                        if (e.id > 0) lastId = e.id
+                        apply(e)
+                    }
+                }
+                "Bridge closed the connection"
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                t.message ?: t::class.simpleName ?: "Connection failed"
+            }
+            socket = null
+            link.value = Link.Offline(reason)
+            delay(backoff + Random.nextLong(backoff / 4)) // jitter so many phones don't stampede a restarted bridge
+            backoff = (backoff * 2).coerceAtMost(15_000)
+        }
+    }
+
+    private fun apply(e: Event) {
+        val sid = e.sessionId
+        if (sid != null) chats.update { it + (sid to (it[sid] ?: ChatState()).reduce(e)) }
+        if (e.type == EventType.SESSION_STARTED || e.type == EventType.SESSION_ENDED) scope.launch { refreshQuietly() }
+        events.tryEmit(e)
+    }
+
+    // ---- REST ----
+
+    suspend fun refresh() {
+        info = get("/info")
+        sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
+    }
+
+    private suspend fun refreshQuietly() = runCatching { refresh() }
+
+    suspend fun open(sessionId: String) {
+        opened += sessionId
+        val history = get<List<Event>>("/sessions/$sessionId/history")
+        val fresh = history.fold(ChatState()) { s, e -> s.reduce(e) }
+        // Keep live-only state (busy flag) that history can't know.
+        chats.update { it + (sessionId to fresh.copy(busy = it[sessionId]?.busy ?: false)) }
+        if (models.value.isEmpty()) runCatching { models.value = get("/models") }
+    }
+
+    private suspend fun reloadQuietly(id: String) = runCatching { open(id) }
+
+    suspend fun create(title: String?, directory: String?): SessionInfo =
+        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }))).also { refreshQuietly() }
+
+    suspend fun rename(id: String, title: String) {
+        check(sharedHttp.patch(server.url + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
+        refreshQuietly()
+    }
+
+    suspend fun delete(id: String) {
+        sharedHttp.delete(server.url + "/sessions/$id") { auth() }.ok()
+        refreshQuietly()
+    }
+
+    // ---- commands ----
+
+    suspend fun prompt(sessionId: String, text: String) {
+        chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
+        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId]))))
+    }
+
+    suspend fun interrupt(sessionId: String) = send(Command(CommandType.INTERRUPT, sessionId))
+
+    suspend fun respond(sessionId: String, approvalId: String, decision: String) =
+        send(Command(CommandType.APPROVAL_RESPOND, sessionId, toData(ApprovalRespond(approvalId, decision))))
+
+    private suspend fun send(cmd: Command) {
+        val s = socket ?: throw IOException("Not connected to ${server.name}")
+        s.send(Frame.Text(ProtocolJson.encodeToString(Command.serializer(), cmd)))
+    }
+
+    private suspend fun DefaultClientWebSocketSession.send(cmd: Command) =
+        outgoing.send(Frame.Text(ProtocolJson.encodeToString(Command.serializer(), cmd)))
+
+    private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, "Bearer $token")
+
+    private suspend inline fun <reified T> get(path: String): T =
+        ProtocolJson.decodeFromString(sharedHttp.get(server.url + path) { auth() }.text())
+
+    private suspend inline fun <reified T> post(path: String, body: String): T =
+        ProtocolJson.decodeFromString(sharedHttp.post(server.url + path) { auth(); json(body) }.text())
+
+    companion object {
+        /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */
+        suspend fun pair(url: String, pairToken: String, deviceName: String): Server {
+            val res = sharedHttp.post("${url.trimEnd('/')}/pair") { json(ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))) }
+            val pr = ProtocolJson.decodeFromString<PairResponse>(res.text())
+            return Server(UUID.randomUUID().toString(), pr.bridgeName, url.trimEnd('/'), Vault.encrypt(pr.deviceToken))
+        }
+    }
+}
+
+private fun HttpRequestBuilder.json(body: String) {
+    contentType(ContentType.Application.Json)
+    setBody(body)
+}
+
+private suspend fun HttpResponse.text(): String {
+    val t = bodyAsText()
+    if (!status.isSuccess()) throw IOException(t.ifBlank { status.toString() }.take(300))
+    return t
+}
+
+private suspend fun HttpResponse.ok(): Boolean = text().let { true }

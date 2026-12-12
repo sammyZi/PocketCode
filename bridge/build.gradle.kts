@@ -1,0 +1,18 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
+    application
+}
+
+kotlin { jvmToolchain(17) }
+
+application { mainClass.set("dev.pocketcode.bridge.MainKt") }
+
+dependencies {
+    implementation(project(":protocol"))
+    implementation(libs.ktor.server.cio)
+    implementation(libs.ktor.server.websockets)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.zxing.core)
+    implementation(libs.logback)
+}
