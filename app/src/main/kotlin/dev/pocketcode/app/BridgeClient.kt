@@ -37,15 +37,21 @@ import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
+import io.ktor.http.encodeURLQueryComponent
 import io.ktor.http.isSuccess
+import io.ktor.http.parseQueryString
+import io.ktor.utils.io.readUTF8Line
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -59,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -138,9 +145,13 @@ private class PinnedTrust(private val pin: String) : X509TrustManager {
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
 
-/** One live link to one bridge: REST for session CRUD, a WebSocket for events and commands. */
+/**
+ * One live link to one computer: a PocketCode bridge (REST for session CRUD, a WebSocket for events and commands), or
+ * with [Server.direct] OpenCode 2.x itself (its `/api` routes and event stream, translated by [OpenCode2]).
+ */
 class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     private val token = Vault.decrypt(server.tokenEnc)
+    private val direct = server.direct
     // ponytail: one OkHttp client per pinned bridge, never closed; idle connections time out on their own.
     private val http = httpFor(server.pin)
 
@@ -177,6 +188,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         while (scope.isActive) {
             link.value = Link.Connecting
             val reason = try {
+                if (direct) {
+                    events2 { link.value = Link.Online; backoff = 1_000L; refreshQuietly(); opened.toList().forEach { reloadQuietly(it) } }
+                    throw IOException("OpenCode closed the event stream")
+                }
                 http.webSocket(urlString = server.url.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
                     socket = this
                     send(Command(CommandType.RESUME, data = toData(Resume(lastId, epoch))))
@@ -212,6 +227,24 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         }
     }
 
+    /** OpenCode 2.x: its server-sent events, translated. Heartbeat comments every few seconds feed the 30 s read timeout. */
+    private suspend fun events2(online: suspend () -> Unit) {
+        val live = OpenCode2.Live()
+        http.prepareGet(server.url + "/api/event") { auth() }.execute { res ->
+            if (!res.status.isSuccess()) throw IOException(res.bodyAsText().ifBlank { res.status.toString() }.take(300))
+            val body = res.bodyAsChannel()
+            online()
+            while (true) {
+                val line = body.readUTF8Line() ?: return@execute
+                if (!line.startsWith("data:")) continue
+                val r = runCatching { live.translate(ProtocolJson.parseToJsonElement(line.removePrefix("data:")).jsonObject) }.getOrNull() ?: continue
+                r.events.forEach(::apply)
+                r.reload?.takeIf { it in opened }?.let { scope.launch { reloadQuietly(it) } }
+                if (r.sessionsChanged) scope.launch { refreshQuietly() }
+            }
+        }
+    }
+
     private fun apply(e: Event) {
         val sid = e.sessionId
         if (sid != null) chats.update { it + (sid to (it[sid] ?: ChatState()).reduce(e)) }
@@ -222,6 +255,12 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     // ---- REST ----
 
     suspend fun refresh() {
+        if (direct) {
+            val version = api("info").jsonObject.str("version").orEmpty()
+            info = BridgeInfo(server.name, version, listOf("opencode"), api("location").jsonObject.str("directory").orEmpty())
+            sessions.value = api("session?limit=200&parentID=null").data.jsonArray.map { OpenCode2.session(it.jsonObject) }.sortedByDescending { it.updatedAt }
+            return
+        }
         info = get("/info")
         sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
     }
@@ -230,6 +269,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     suspend fun open(sessionId: String) {
         opened += sessionId
+        if (direct) return open2(sessionId)
         val history = get<List<Event>>("/sessions/$sessionId/history")
         val fresh = history.fold(ChatState()) { s, e -> s.reduce(e) }
         // Keep live-only state (busy flag) that history can't know.
@@ -249,6 +289,97 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         }
     }
 
+    private suspend fun open2(sessionId: String) {
+        val s = api("session/$sessionId").data.jsonObject
+        // An undo hides the reverted messages until the next prompt makes it final, like the TUI.
+        val revert = s.obj("revert")?.str("messageID")
+        // ponytail: the newest 200 messages (OpenCode's page limit); page back with its cursor if long sessions need more.
+        val msgs = api("session/$sessionId/message?limit=200&order=desc").data.jsonArray.map { it.jsonObject }.reversed()
+            .filter { revert == null || it.str("id").orEmpty() < revert }
+        val t = s.obj("time")
+        val busy = (t?.num("busy") ?: 0.0) > (t?.num("idle") ?: 0.0)
+        val asks = api("session/$sessionId/permission").data.jsonArray.map { OpenCode2.approval(it.jsonObject) }
+        val forms = api("session/$sessionId/form").data.jsonArray.mapNotNull { OpenCode2.form(it.jsonObject) }
+        val fresh = (OpenCode2.history(sessionId, msgs) + asks).fold(ChatState()) { c, e -> c.reduce(e) }
+        chats.update { it + (sessionId to fresh.copy(busy = busy, questions = forms)) }
+        // The session remembers its agent and model; show them unless this phone picked others.
+        s.str("agent")?.let { a -> synced[sessionId] = a to synced[sessionId]?.second; agentChoice.update { if (sessionId in it) it else it + (sessionId to a) } }
+        s.obj("model")?.let { m ->
+            val ref = ModelRef(m.str("providerID").orEmpty(), m.str("id").orEmpty())
+            synced[sessionId] = synced[sessionId]?.first to ref
+            modelChoice.update { if (sessionId in it) it else it + (sessionId to ref) }
+        }
+        val dir = dirOf(sessionId)
+        if (models.value.isEmpty()) runCatching {
+            models.value = api("model", directory = dir).data.jsonArray.map { it.jsonObject }
+                .map { ModelInfo(it.str("providerID").orEmpty(), it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty()) }
+        }
+        if (commands.value.isEmpty()) runCatching {
+            commands.value = api("command", directory = dir).data.jsonArray.map { it.jsonObject }.map { OcCommand(it.str("name").orEmpty(), it.str("description")) }
+            agents.value = api("agent", directory = dir).data.jsonArray.map { it.jsonObject }
+                .filter { it.str("mode") != "subagent" && it.str("hidden") != "true" }
+                .map { OcAgent(it.str("id").orEmpty(), it.str("description"), it.str("mode")) }
+        }
+    }
+
+    /** The agent and model OpenCode 2.x has for each session, so a prompt only switches them when the choice changed. */
+    private val synced = HashMap<String, Pair<String?, ModelRef?>>()
+
+    private suspend fun syncChoice(sessionId: String) {
+        val (agent, model) = synced[sessionId] ?: (null to null)
+        agentChoice.value[sessionId]?.takeIf { it != agent }?.let { a ->
+            api("session/$sessionId/agent", HttpMethod.Post, buildJsonObject { put("agent", a) })
+            synced[sessionId] = a to model
+        }
+        modelChoice.value[sessionId]?.takeIf { it != model }?.let { m ->
+            api("session/$sessionId/model", HttpMethod.Post, buildJsonObject { put("model", buildJsonObject { put("id", m.modelId); put("providerID", m.providerId) }) })
+            synced[sessionId] = synced[sessionId]?.first to m
+        }
+    }
+
+    /**
+     * An OpenCode 2.x route under `/api`. [path] may carry its own query string; [directory] picks the project.
+     * Returns the raw body; [api] parses it.
+     */
+    private suspend fun apiText(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): String =
+        http.request(server.url + "/api/" + path) {
+            this.method = method
+            auth()
+            if (directory != null) parameter("location[directory]", directory)
+            if (body != null) json(body.toString())
+        }.text()
+
+    private suspend fun api(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): JsonElement =
+        apiText(path, method, body, directory).let { if (it.isBlank()) JsonNull else ProtocolJson.parseToJsonElement(it) }
+
+    /**
+     * The 1.x routes the screens ask for (files, search, diffs, terminals), answered from OpenCode 2.x in the 1.x shapes.
+     * ponytail: a route map, not a second client; screens that need anything else say it takes the bridge.
+     */
+    private suspend fun ocDirect(path: String, method: HttpMethod, body: JsonElement?, dir: String?): JsonElement {
+        val route = path.substringBefore('?')
+        val q = parseQueryString(path.substringAfter('?', ""))
+        fun enc(v: String) = v.encodeURLQueryComponent()
+        return when {
+            route == "file/status" -> JsonArray(api("vcs/status", directory = dir).data.jsonArray.map { it.jsonObject }.map { o ->
+                buildJsonObject { put("path", o.str("file")); put("added", o.num("additions")?.toInt() ?: 0); put("removed", o.num("deletions")?.toInt() ?: 0); put("status", o.str("status")) }
+            })
+            route == "file" -> JsonArray(api("fs/list?path=${enc(q["path"] ?: ".")}", directory = dir).data.jsonArray.map { it.jsonObject }.map { o ->
+                val p = o.str("path").orEmpty().replace('\\', '/').trimEnd('/')
+                buildJsonObject { put("name", p.substringAfterLast('/')); put("path", p); put("type", o.str("type")) }
+            })
+            route == "file/content" -> buildJsonObject {
+                put("type", "text")
+                put("content", apiText("fs/read/" + q["path"].orEmpty().replace('\\', '/').split('/').joinToString("/") { it.encodeURLPathPart() }, directory = dir))
+            }
+            route == "find/file" -> JsonArray(api("fs/find?query=${enc(q["query"].orEmpty())}&type=file&limit=${q["limit"] ?: "100"}", directory = dir).data.jsonArray.map { JsonPrimitive(it.jsonObject.str("path")) })
+            route == "vcs/diff" -> api("vcs/diff?mode=working", directory = dir).data // 1.x "git" = uncommitted changes
+            route.startsWith("session/") && route.endsWith("/diff") -> api(path).data
+            route == "pty" || route.startsWith("pty/") -> api(path, method, body, dir).data
+            else -> throw IOException("This needs the PocketCode bridge; OpenCode 2.x has nothing like it yet.")
+        }
+    }
+
     fun dirOf(sessionId: String?): String? = sessions.value.firstOrNull { it.id == sessionId }?.directory ?: info?.defaultDirectory
 
     /**
@@ -257,6 +388,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
      * [waitMs] is for calls OpenCode holds open on purpose, like waiting for a sign-in to finish.
      */
     suspend fun oc(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null, waitMs: Long? = null): JsonElement {
+        if (direct) return ocDirect(path, method, body, directory)
         val t = http.request(server.url + "/oc/" + path.trimStart('/')) {
             this.method = method
             auth()
@@ -271,15 +403,16 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     /** Opens an OpenCode terminal over the bridge (`/pty/{id}`), raw frames both ways. */
     suspend fun pty(id: String, directory: String?, block: suspend DefaultClientWebSocketSession.() -> Unit) =
-        http.webSocket(server.url.replaceFirst("http", "ws") + "/pty/$id", request = {
+        http.webSocket(server.url.replaceFirst("http", "ws") + if (direct) "/api/pty/$id/connect" else "/pty/$id", request = {
             auth()
-            if (directory != null) parameter("directory", directory)
+            if (directory != null) parameter(if (direct) "location[directory]" else "directory", directory)
         }, block = block)
 
     // ---- TUI-style session actions ----
 
     /** `!command`: runs it in the session's shell and shows the output as a message, like the TUI. */
     suspend fun shell(sessionId: String, command: String) {
+        if (direct) { api("session/$sessionId/shell", HttpMethod.Post, buildJsonObject { put("command", command) }); return }
         oc("session/$sessionId/shell", HttpMethod.Post, buildJsonObject {
             put("agent", agentChoice.value[sessionId] ?: "build")
             put("command", command)
@@ -290,6 +423,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     /** `/name args` for a command OpenCode knows (custom commands, MCP prompts, skills, /init, /review). */
     suspend fun command(sessionId: String, name: String, arguments: String) {
         chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt("/$name $arguments".trim())) }
+        if (direct) {
+            syncChoice(sessionId)
+            api("session/$sessionId/command", HttpMethod.Post, buildJsonObject { put("name", name); put("text", arguments) })
+            return
+        }
         oc("session/$sessionId/command", HttpMethod.Post, buildJsonObject {
             put("command", name)
             put("arguments", arguments)
@@ -308,39 +446,54 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         }
 
     suspend fun compact(sessionId: String) {
+        if (direct) { api("session/$sessionId/compact", HttpMethod.Post, JsonObject(emptyMap())); return }
         val m = modelFor(sessionId) ?: throw IOException("Pick a model first")
         oc("session/$sessionId/summarize", HttpMethod.Post, buildJsonObject { put("providerID", m.providerId); put("modelID", m.modelId) }, dirOf(sessionId))
     }
 
     /** Reverts the last user message (and the file edits after it), like the TUI's /undo. */
     suspend fun undo(sessionId: String) {
+        if (direct) {
+            // Each undo steps back one more prompt from where the last one left off.
+            val before = api("session/$sessionId").data.jsonObject.obj("revert")?.str("messageID")
+            val last = api("session/$sessionId/message?limit=200&order=desc&type=user").data.jsonArray
+                .mapNotNull { it.jsonObject.str("id") }.firstOrNull { before == null || it < before } ?: throw IOException("Nothing to undo")
+            api("session/$sessionId/revert/stage", HttpMethod.Post, buildJsonObject { put("messageID", last) })
+            reloadQuietly(sessionId)
+            return
+        }
         val last = messages(sessionId).lastOrNull { it["role"]?.jsonPrimitive?.content == "user" } ?: throw IOException("Nothing to undo")
         oc("session/$sessionId/revert", HttpMethod.Post, buildJsonObject { put("messageID", last["id"]!!) }, dirOf(sessionId))
         reloadQuietly(sessionId)
     }
 
     suspend fun redo(sessionId: String) {
+        if (direct) { api("session/$sessionId/revert", HttpMethod.Delete); reloadQuietly(sessionId); return }
         oc("session/$sessionId/unrevert", HttpMethod.Post, directory = dirOf(sessionId))
         reloadQuietly(sessionId)
     }
 
     /** Returns the public link. */
-    suspend fun share(sessionId: String): String? =
+    suspend fun share(sessionId: String): String? = needsBridge() ?:
         ProtocolJson.decodeFromJsonElement(OcSession.serializer(), oc("session/$sessionId/share", HttpMethod.Post, directory = dirOf(sessionId))).share?.url
 
-    suspend fun unshare(sessionId: String) { oc("session/$sessionId/share", HttpMethod.Delete, directory = dirOf(sessionId)) }
+    suspend fun unshare(sessionId: String) { needsBridge(); oc("session/$sessionId/share", HttpMethod.Delete, directory = dirOf(sessionId)) }
 
     suspend fun fork(sessionId: String): String {
+        if (direct) return api("session/$sessionId/fork", HttpMethod.Post, JsonObject(emptyMap())).data.jsonObject.str("id").orEmpty().also { refreshQuietly() }
         val s = ProtocolJson.decodeFromJsonElement(OcSession.serializer(), oc("session/$sessionId/fork", HttpMethod.Post, JsonObject(emptyMap()), dirOf(sessionId)))
         refreshQuietly()
         return s.id
     }
 
     /** Sub-agent sessions this session started. */
-    suspend fun children(sessionId: String): List<OcSession> = ocGet("session/$sessionId/children", dirOf(sessionId))
+    suspend fun children(sessionId: String): List<OcSession> =
+        if (direct) api("session?parentID=$sessionId").data.jsonArray.map { it.jsonObject }.map { OcSession(it.str("id").orEmpty(), it.str("title").orEmpty(), parentID = sessionId) }
+        else ocGet("session/$sessionId/children", dirOf(sessionId))
 
     /** Replaces a text part's text, keeping the rest of the part as OpenCode stored it. */
     suspend fun editPart(sessionId: String, messageId: String, partId: String, text: String) {
+        needsBridge()
         val dir = dirOf(sessionId)
         val parts = oc("session/$sessionId/message/$messageId", directory = dir).jsonObject["parts"]!!.jsonArray
         val part = parts.map { it.jsonObject }.first { it["id"]?.jsonPrimitive?.content == partId }
@@ -349,17 +502,22 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     }
 
     suspend fun deletePart(sessionId: String, messageId: String, partId: String) {
+        needsBridge()
         oc("session/$sessionId/message/$messageId/part/$partId", HttpMethod.Delete, directory = dirOf(sessionId))
         reloadQuietly(sessionId)
     }
 
     suspend fun deleteMessage(sessionId: String, messageId: String) {
+        needsBridge()
         oc("session/$sessionId/message/$messageId", HttpMethod.Delete, directory = dirOf(sessionId))
         reloadQuietly(sessionId)
     }
 
     suspend fun answer(sessionId: String, q: Question, answers: List<List<String>>?) {
-        if (answers == null) oc("question/${q.id}/reject", HttpMethod.Post, directory = dirOf(sessionId))
+        if (direct) {
+            if (answers == null) api("session/$sessionId/form/${q.id}", HttpMethod.Delete)
+            else api("session/$sessionId/form/${q.id}/reply", HttpMethod.Post, buildJsonObject { put("answer", OpenCode2.formAnswer(q, answers)) })
+        } else if (answers == null) oc("question/${q.id}/reject", HttpMethod.Post, directory = dirOf(sessionId))
         else oc("question/${q.id}/reply", HttpMethod.Post, buildJsonObject {
             put("answers", buildJsonArray { answers.forEach { a -> add(buildJsonArray { a.forEach { add(it) } }) } })
         }, dirOf(sessionId))
@@ -368,22 +526,29 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     private suspend fun reloadQuietly(id: String) = runCatching { open(id) }
 
-    suspend fun create(title: String?, directory: String?): SessionInfo =
+    suspend fun create(title: String?, directory: String?): SessionInfo = if (direct) {
+        OpenCode2.session(api("session", HttpMethod.Post, buildJsonObject {
+            title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+            directory?.takeIf { it.isNotBlank() }?.let { d -> put("location", buildJsonObject { put("directory", d) }) }
+        }).data.jsonObject).also { refreshQuietly() }
+    } else
         post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }))).also { refreshQuietly() }
 
     suspend fun rename(id: String, title: String) {
+        if (direct) { api("session/$id", HttpMethod.Patch, buildJsonObject { put("title", title) }); refreshQuietly(); return }
         check(http.patch(server.url + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
         refreshQuietly()
     }
 
     suspend fun delete(id: String) {
+        if (direct) { api("session/$id", HttpMethod.Delete); refreshQuietly(); return }
         http.delete(server.url + "/sessions/$id") { auth() }.ok()
         refreshQuietly()
     }
 
-    suspend fun audit(): List<AuditEntry> = get("/audit?limit=200")
+    suspend fun audit(): List<AuditEntry> = needsBridge() ?: get("/audit?limit=200")
 
-    suspend fun rules(): List<AllowRule> = get("/rules")
+    suspend fun rules(): List<AllowRule> = needsBridge() ?: get("/rules")
 
     suspend fun removeRule(rule: AllowRule) {
         http.post(server.url + "/rules/remove") { auth(); json(ProtocolJson.encodeToString(AllowRule.serializer(), rule)) }.ok()
@@ -393,13 +558,22 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     suspend fun prompt(sessionId: String, text: String, files: List<Attachment> = emptyList()) {
         if (text.isNotBlank()) chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
+        if (direct) {
+            syncChoice(sessionId)
+            api("session/$sessionId/prompt", HttpMethod.Post, buildJsonObject {
+                put("text", text)
+                if (files.isNotEmpty()) put("files", buildJsonArray { files.forEach { f -> add(buildJsonObject { put("uri", f.url); put("name", f.filename) }) } })
+            })
+            return
+        }
         send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files))))
     }
 
-    suspend fun interrupt(sessionId: String) = send(Command(CommandType.INTERRUPT, sessionId))
+    suspend fun interrupt(sessionId: String) =
+        if (direct) { api("session/$sessionId/interrupt", HttpMethod.Post); Unit } else send(Command(CommandType.INTERRUPT, sessionId))
 
     suspend fun respond(sessionId: String, approvalId: String, decision: String) =
-        send(Command(CommandType.APPROVAL_RESPOND, sessionId, toData(ApprovalRespond(approvalId, decision))))
+        if (direct) { api("session/$sessionId/permission/$approvalId/reply", HttpMethod.Post, buildJsonObject { put("decision", decision) }); Unit } else send(Command(CommandType.APPROVAL_RESPOND, sessionId, toData(ApprovalRespond(approvalId, decision))))
 
     private suspend fun send(cmd: Command) {
         val s = socket ?: throw IOException("Not connected to ${server.name}")
@@ -410,7 +584,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         outgoing.send(Frame.Text(ProtocolJson.encodeToString(Command.serializer(), cmd)))
 
     /** OpenCode's config files (project and global) as text: `[{path, global, text}]`. */
-    suspend fun configFiles(directory: String?): List<JsonObject> =
+    suspend fun configFiles(directory: String?): List<JsonObject> = needsBridge() ?:
         ProtocolJson.decodeFromString(http.get(server.url + "/config-files") { auth(); directory?.let { parameter("directory", it) } }.text())
 
     suspend fun saveConfigFile(directory: String?, path: String, text: String) {
@@ -422,10 +596,14 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     /** Opens a web page in the computer's browser, for sign-ins that must finish where OpenCode runs. */
     suspend fun openOnComputer(url: String) {
+        needsBridge()
         http.post(server.url + "/open") { auth(); json(buildJsonObject { put("url", url) }.toString()) }.text()
     }
 
-    private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, "Bearer $token")
+    private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, if (direct) basic(token) else "Bearer $token")
+
+    /** Bridge-only features (audit log, allow rules, sharing, editing messages) throw when paired straight to OpenCode. */
+    private fun needsBridge(): Nothing? = if (direct) throw IOException("This needs the PocketCode bridge.") else null
 
     private suspend inline fun <reified T> get(path: String): T =
         ProtocolJson.decodeFromString(http.get(server.url + path) { auth() }.text())
@@ -434,6 +612,20 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         ProtocolJson.decodeFromString(http.post(server.url + path) { auth(); json(body) }.text())
 
     companion object {
+        /**
+         * Redeems an `opencode pair` link (`<server>/auth/connect/<code>`, single use, 5 minutes) for a token, which
+         * OpenCode 2.x then takes as its server password.
+         */
+        suspend fun pairDirect(link: String): Server {
+            val base = link.substringBefore("/auth/connect/").trimEnd('/')
+            val token = ProtocolJson.parseToJsonElement(sharedHttp.get(link.trim()) { header(HttpHeaders.Accept, "application/json") }.text())
+                .jsonObject.str("token") ?: throw IOException("OpenCode sent no token")
+            val name = runCatching {
+                ProtocolJson.parseToJsonElement(sharedHttp.get("$base/api/info") { header(HttpHeaders.Authorization, basic(token)) }.text()).jsonObject.str("hostname")
+            }.getOrNull() ?: io.ktor.http.Url(base).host
+            return Server(UUID.randomUUID().toString(), name, base, Vault.encrypt(token), direct = true)
+        }
+
         /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */
         suspend fun pair(url: String, pairToken: String, pin: String?, deviceName: String): Server {
             val res = httpFor(pin).post("${url.trimEnd('/')}/pair") { json(ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))) }
@@ -442,6 +634,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         }
     }
 }
+
+private fun basic(token: String) = "Basic " + Base64.getEncoder().encodeToString("opencode:$token".toByteArray())
+
+/** OpenCode 2.x wraps results as `{data: …}`. */
+private val JsonElement.data: JsonElement get() = (this as? JsonObject)?.get("data") ?: JsonNull
 
 private fun HttpRequestBuilder.json(body: String) {
     contentType(ContentType.Application.Json)

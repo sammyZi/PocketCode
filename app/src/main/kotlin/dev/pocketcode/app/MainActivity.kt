@@ -27,7 +27,8 @@ import kotlinx.coroutines.launch
 /** A notification tap or pairing link the UI still has to act on. */
 sealed interface Pending {
     /** From the bridge QR: its https URL, a one-time token, and the pin of its TLS key. */
-    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null) : Pending
+    /** [direct] = an `opencode pair` link to OpenCode 2.x itself; [url] is then the whole link. */
+    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null, val direct: Boolean = false) : Pending
     data class Open(val serverId: String, val sessionId: String) : Pending
 }
 
@@ -102,9 +103,16 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-/** `pocketcode://pair?u=<https bridge url>&t=<one-time token>&p=<key pin>`, as the bridge prints it; anything else is null. */
+/**
+ * `pocketcode://pair?u=<https bridge url>&t=<one-time token>&p=<key pin>`, as the bridge prints it, or
+ * `http(s)://<host>:<port>/auth/connect/<code>`, as `opencode pair` prints it; anything else is null.
+ */
 fun parsePairLink(text: String?): Pending.Pair? {
-    val uri = runCatching { Uri.parse(text?.trim()) }.getOrNull()?.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
+    val parsed = runCatching { Uri.parse(text?.trim()) }.getOrNull() ?: return null
+    if ((parsed.scheme == "http" || parsed.scheme == "https") && parsed.path.orEmpty().contains("/auth/connect/") && parsed.lastPathSegment != "connect") {
+        return Pending.Pair(text!!.trim(), "", null, parsed.host, direct = true)
+    }
+    val uri = parsed.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
     val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("https://") } ?: return null
     val token = uri.getQueryParameter("t")?.takeIf { it.isNotBlank() } ?: return null
     return Pending.Pair(url, token, uri.getQueryParameter("p")?.takeIf { it.isNotBlank() })

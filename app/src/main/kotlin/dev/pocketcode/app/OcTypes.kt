@@ -7,7 +7,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class QuestionOption(val label: String, val description: String = "")
 @Serializable data class QuestionInfo(val question: String, val header: String = "", val options: List<QuestionOption> = emptyList(), val multiple: Boolean = false, val custom: Boolean = true)
 /** The agent asking the user something (the `question` tool). Answered with one list of labels per question. */
-@Serializable data class Question(val id: String, val sessionID: String, val questions: List<QuestionInfo>)
+@Serializable data class Question(val id: String, val sessionID: String, val questions: List<QuestionInfo>, val fields: List<FormField> = emptyList())
+/** OpenCode 2.x asks with forms: each question's field key, type, and option label -> value, to build the answer. */
+@Serializable data class FormField(val key: String, val type: String, val values: Map<String, String> = emptyMap())
 
 @Serializable data class Todo(val content: String, val status: String, val priority: String = "")
 @Serializable data class OcCommand(val name: String, val description: String? = null, val source: String? = null)

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bridges speak TLS with a self-signed key pinned from the pairing QR (see httpFor in BridgeClient). No cleartext. -->
+<!--
+  Bridges speak TLS with a self-signed key pinned from the pairing QR (see httpFor in BridgeClient).
+  OpenCode 2.x paired directly serves plain HTTP on the local network (or HTTPS with opencode pair remote), so cleartext is allowed.
+-->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

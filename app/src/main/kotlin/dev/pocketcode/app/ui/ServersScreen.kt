@@ -285,9 +285,9 @@ private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (Pending.Pair) -> Uni
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("pocketcode://pair?…") },
+                label = { Text("Pairing link") },
                 isError = text.isNotBlank() && link == null,
-                supportingText = { Text("The bridge prints this link under the QR code.") },
+                supportingText = { Text("The bridge prints it under its QR code; OpenCode 2 prints one with opencode pair.") },
             )
         },
         confirmButton = { TextButton(enabled = link != null, onClick = { link?.let(onLink) }) { Text("Continue") } },
@@ -321,7 +321,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val needsCode = p.token.isBlank()
+    val needsCode = p.token.isBlank() && !p.direct
     var code by remember { mutableStateOf("") }
     val cs = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
@@ -330,7 +330,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
         if (busy || (needsCode && code.length != 6)) return
         busy = true; error = null
         scope.launch {
-            runCatching { BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
+            runCatching { if (p.direct) BridgeClient.pairDirect(p.url) else BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
                 .onSuccess {
                     context.app.store.add(it)
                     ConnectionService.start(context)
@@ -357,7 +357,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
                 Spacer(Modifier.width(Space.m))
                 Column(Modifier.weight(1f)) {
                     Text(p.name ?: "Pair with this computer", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(p.url.removePrefix("https://"), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.url.substringAfter("://").substringBefore("/auth/connect/"), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -365,7 +365,10 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
                 Text("Enter the code shown in its terminal", style = MaterialTheme.typography.bodyLarge)
                 CodeBoxes(code, { code = it; if (it.length == 6) pair() }, enabled = !busy, modifier = Modifier.focusRequester(focus))
             } else {
-                Text("This phone will be able to run your coding agent on it.", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (p.direct) "Connect straight to OpenCode on this computer, no bridge needed." else "This phone will be able to run your coding agent on it.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
             }
 
             p.pin?.let { pin ->
