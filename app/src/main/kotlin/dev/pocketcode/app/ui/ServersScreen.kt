@@ -8,6 +8,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -130,13 +133,20 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
                 if (nearby.isNotEmpty()) {
                     item { SectionLabel("On this Wi-Fi") }
                     items(nearby, key = { "near-" + it.url }) { n ->
-                        ListItem(
-                            leadingContent = { Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, tint = MaterialTheme.colorScheme.primary) },
-                            headlineContent = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text(n.url.removePrefix("https://"), fontFamily = Mono) },
-                            trailingContent = { Text("Pair", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) },
-                            modifier = Modifier.animateItem().clickable { pasted = Pending.Pair(n.url, "", n.pin, n.name) },
-                        )
+                        Row(
+                            Modifier.animateItem().fillMaxWidth().clickable { pasted = Pending.Pair(n.url, "", n.pin, n.name) }
+                                .padding(horizontal = Space.m, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BridgeTile(dot = null)
+                            Spacer(Modifier.width(Space.m))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(n.url.removePrefix("https://"), fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(onClick = { pasted = Pending.Pair(n.url, "", n.pin, n.name) }) { Text("Pair") }
+                        }
                     }
                 }
                 if (clients.isEmpty()) {
@@ -204,44 +214,58 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
     val link by c.link.collectAsState()
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    ListItem(
-        modifier = modifier.clickable { onOpen(c.server.id) },
-        leadingContent = { StatusDot(link) },
-        headlineContent = { Text(c.server.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text("${c.server.url} · ${link.label()}", maxLines = 2) },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
-                            menu = false
-                            onTools(c.server.id)
-                        })
-                        DropdownMenuItem(text = { Text("Approvals and rules") }, onClick = {
-                            menu = false
-                            onApprovals(c.server.id)
-                        })
-                        DropdownMenuItem(text = { Text("Forget this bridge") }, onClick = {
-                            menu = false
-                            context.app.scope.launch { context.app.store.remove(c.server.id) }
-                        })
-                    }
-                }
-                Icon(painterResource(Lucide.drawable.lucide_ic_chevron_right), null)
+    val cs = MaterialTheme.colorScheme
+    val tint = when (link) {
+        Link.Online -> Color(0xFFA3BE8C) // Nord green
+        Link.Connecting -> cs.outline
+        is Link.Offline -> cs.error
+    }
+    Row(
+        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BridgeTile(dot = tint, label = link.label())
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(c.server.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.server.url.removePrefix("https://"), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(link.label(), style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
+            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
+                    menu = false
+                    onTools(c.server.id)
+                })
+                DropdownMenuItem(text = { Text("Approvals and rules") }, onClick = {
+                    menu = false
+                    onApprovals(c.server.id)
+                })
+                DropdownMenuItem(text = { Text("Forget this bridge") }, onClick = {
+                    menu = false
+                    context.app.scope.launch { context.app.store.remove(c.server.id) }
+                })
             }
-        },
-    )
+        }
+    }
 }
 
+/** A laptop in a rounded tonal tile; [dot] (the connection state) sits on its corner like a badge. */
 @Composable
-fun StatusDot(link: Link) {
-    val color = when (link) {
-        Link.Online -> MaterialTheme.colorScheme.primary
-        Link.Connecting -> MaterialTheme.colorScheme.outline
-        is Link.Offline -> MaterialTheme.colorScheme.error
+private fun BridgeTile(dot: Color?, label: String? = null) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.size(48.dp)) {
+        Box(Modifier.fillMaxSize().background(cs.secondaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(24.dp), tint = cs.onSecondaryContainer)
+        }
+        if (dot != null) Box(
+            Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(14.dp)
+                .background(cs.background, CircleShape).padding(2.5.dp).background(dot, CircleShape)
+                .semantics { contentDescription = label.orEmpty() },
+        )
     }
-    Box(Modifier.size(10.dp).background(color, CircleShape).semantics { contentDescription = link.label() })
 }
 
 fun Link.label(): String = when (this) {
