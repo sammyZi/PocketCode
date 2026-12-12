@@ -265,6 +265,13 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
     }
 
+    /** Round trip of a tiny authenticated request, in ms; null when the computer doesn't answer. */
+    suspend fun ping(): Long? = runCatching {
+        val t = System.nanoTime()
+        http.get(server.url + if (direct) "/api/info" else "/info") { auth(); timeout { requestTimeoutMillis = 5_000 } }.text()
+        (System.nanoTime() - t) / 1_000_000
+    }.getOrNull()
+
     private suspend fun refreshQuietly() = runCatching { refresh() }
 
     suspend fun open(sessionId: String) {
