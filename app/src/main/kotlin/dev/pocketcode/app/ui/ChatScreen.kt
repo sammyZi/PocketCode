@@ -481,6 +481,12 @@ private fun Composer(
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var files by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     val context = LocalContext.current
+    // Voice typing through the system's own recogniser: no microphone permission, works offline where the phone does.
+    val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return@rememberLauncherForActivityResult
+        val t = field.text.let { if (it.isBlank()) heard else it.trimEnd() + " " + heard }
+        field = TextFieldValue(t, TextRange(t.length))
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         files = files + uris.mapNotNull { readAttachment(context, it) }
     }
@@ -540,6 +546,15 @@ private fun Composer(
             Spacer(Modifier.size(Space.s))
             IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_paperclip), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
+            }
+            IconButton(onClick = {
+                runCatching {
+                    listen.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Tell the agent what to do"))
+                }
+            }) {
+                Icon(painterResource(Lucide.drawable.lucide_ic_mic), "Speak", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val agentChip = remember { MutableInteractionSource() }
             Row(

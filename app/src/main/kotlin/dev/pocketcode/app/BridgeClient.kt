@@ -92,12 +92,13 @@ sealed interface Link {
 val sharedHttp = HttpClient(OkHttp) {
     install(WebSockets) { pingInterval = 15.seconds } // a failed ping closes half-open sockets
     install(HttpTimeout) // only for calls that ask for a longer wait, see BridgeClient.oc
-    engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS); dispatcher(roomyDispatcher()) } }
+    engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS); dispatcher(roomyDispatcher()); protocols(listOf(okhttp3.Protocol.HTTP_1_1)) } }
 }
 
 /**
  * OkHttp lets only 5 calls run per host, and an open WebSocket keeps its slot for its whole life (events, terminals).
  * With a few of those open every other request queued forever: files never loaded, fork/undo/compact did nothing.
+ * HTTP/1.1 only: older bridges hung on HTTP/2 requests without a body (every GET through /oc/).
  */
 fun roomyDispatcher() = okhttp3.Dispatcher().apply { maxRequests = 256; maxRequestsPerHost = 128 }
 
@@ -116,7 +117,7 @@ fun httpFor(pin: String?): HttpClient {
             config {
                 connectTimeout(10, TimeUnit.SECONDS)
                 readTimeout(30, TimeUnit.SECONDS)
-                dispatcher(roomyDispatcher())
+                dispatcher(roomyDispatcher()); protocols(listOf(okhttp3.Protocol.HTTP_1_1))
                 sslSocketFactory(tls.socketFactory, trust)
                 hostnameVerifier { _, _ -> true }
             }
