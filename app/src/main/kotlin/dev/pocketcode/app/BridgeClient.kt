@@ -1,6 +1,7 @@
 package dev.pocketcode.app
 
 import dev.pocketcode.protocol.AllowRule
+import dev.pocketcode.protocol.Attachment
 import dev.pocketcode.protocol.ApprovalRespond
 import dev.pocketcode.protocol.AuditEntry
 import dev.pocketcode.protocol.BridgeInfo
@@ -59,6 +60,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -323,6 +325,25 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     /** Sub-agent sessions this session started. */
     suspend fun children(sessionId: String): List<OcSession> = ocGet("session/$sessionId/children", dirOf(sessionId))
 
+    /** Replaces a text part's text, keeping the rest of the part as OpenCode stored it. */
+    suspend fun editPart(sessionId: String, messageId: String, partId: String, text: String) {
+        val dir = dirOf(sessionId)
+        val parts = oc("session/$sessionId/message/$messageId", directory = dir).jsonObject["parts"]!!.jsonArray
+        val part = parts.map { it.jsonObject }.first { it["id"]?.jsonPrimitive?.content == partId }
+        oc("session/$sessionId/message/$messageId/part/$partId", HttpMethod.Patch, JsonObject(part + ("text" to JsonPrimitive(text))), dir)
+        reloadQuietly(sessionId)
+    }
+
+    suspend fun deletePart(sessionId: String, messageId: String, partId: String) {
+        oc("session/$sessionId/message/$messageId/part/$partId", HttpMethod.Delete, directory = dirOf(sessionId))
+        reloadQuietly(sessionId)
+    }
+
+    suspend fun deleteMessage(sessionId: String, messageId: String) {
+        oc("session/$sessionId/message/$messageId", HttpMethod.Delete, directory = dirOf(sessionId))
+        reloadQuietly(sessionId)
+    }
+
     suspend fun answer(sessionId: String, q: Question, answers: List<List<String>>?) {
         if (answers == null) oc("question/${q.id}/reject", HttpMethod.Post, directory = dirOf(sessionId))
         else oc("question/${q.id}/reply", HttpMethod.Post, buildJsonObject {
@@ -356,9 +377,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 
     // ---- commands ----
 
-    suspend fun prompt(sessionId: String, text: String) {
-        chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
-        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId]))))
+    suspend fun prompt(sessionId: String, text: String, files: List<Attachment> = emptyList()) {
+        if (text.isNotBlank()) chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
+        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files))))
     }
 
     suspend fun interrupt(sessionId: String) = send(Command(CommandType.INTERRUPT, sessionId))

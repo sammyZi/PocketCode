@@ -59,11 +59,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.decodeFromJsonElement
-import java.awt.image.BufferedImage
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileOutputStream
@@ -71,7 +72,6 @@ import java.io.PrintStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.time.Instant
-import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.seconds
 
 const val VERSION = "0.1.0"
@@ -82,15 +82,17 @@ private val usage = """
     Usage: bridge [options]
       --host <ip>         Address to listen on (default: Tailscale IP, else LAN IP; never 0.0.0.0 unless you pass it)
       --port <n>          Port (default 8787)
-      --opencode <url>    OpenCode server (default http://127.0.0.1:4096); start it with `opencode serve`
+      --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)
       --dir <path>        Default workspace for new sessions (default: current folder)
       --name <text>       Name shown on the phone (default: computer name)
       --devices           List paired devices and exit
       --revoke <name>     Remove a paired device and exit
+      --link              Also print the pairing link and QR image path (for pasting)
     Env: OPENCODE_SERVER_PASSWORD / OPENCODE_SERVER_USERNAME if your OpenCode server uses Basic auth.
 """.trimIndent()
 
 fun main(args: Array<String>) {
+    utf8Console()
     System.setOut(PrintStream(FileOutputStream(FileDescriptor.out), true, Charsets.UTF_8))
     val opts = args.toList().windowed(2, 1, partialWindows = true).filter { it[0].startsWith("--") }
         .associate { it[0].removePrefix("--") to it.getOrNull(1)?.takeUnless { v -> v.startsWith("--") } }
@@ -101,15 +103,26 @@ fun main(args: Array<String>) {
     if ("devices" in opts) return pairing.devices.forEach { println("${it.name}  paired ${it.pairedAt}") }
     opts["revoke"]?.let { return println(if (pairing.revoke(it)) "Revoked $it" else "No device named $it") }
 
-    val host = opts["host"] ?: privateAddress() ?: "127.0.0.1"
+    val host = opts["host"] ?: reachableAddress() ?: "127.0.0.1"
     val port = opts["port"]?.toInt() ?: 8787
     val dir = File(opts["dir"] ?: ".").canonicalPath
     val name = opts["name"] ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("bridge")
-    val oc = OpenCode(
+    // One command: reuse an OpenCode that's already running, otherwise start a private one.
+    var oc = OpenCode(
         opts["opencode"] ?: "http://127.0.0.1:4096",
         System.getenv("OPENCODE_SERVER_PASSWORD"),
         System.getenv("OPENCODE_SERVER_USERNAME") ?: "opencode",
     )
+    if (opts["opencode"] == null && runBlocking { !oc.health() }) {
+        print("  Starting OpenCode (the first start can take a minute)…\r")
+        val spawned = runCatching { SpawnedOpenCode.start(File(dir), File(home, "opencode.log")) }
+            .getOrElse { return println("  Couldn't start OpenCode: ${it.message}\n  Install it (npm i -g opencode-ai) or pass --opencode <url>.") }
+        oc = OpenCode(spawned.url, spawned.password)
+        val up = runBlocking { withTimeoutOrNull(120.seconds) { while (!oc.health()) delay(300); true } }
+        if (up == null) return println("  OpenCode didn't start within 2 minutes. See ${File(home, "opencode.log")}").also { spawned.stop() }
+    }
+    val ocVersion = runBlocking { oc.version() }
+    print("\r" + " ".repeat(70) + "\r")
     val hub = Hub()
     val audit = Audit(File(home, "audit.jsonl"))
     val rules = Rules(File(home, "rules.json"))
@@ -126,13 +139,16 @@ fun main(args: Array<String>) {
     val pin = Tls.pin(keyStore.getCertificate(Tls.ALIAS))
     val baseUrl = "https://$host:$port"
     val link = pairing.link(baseUrl, pin)
-    val png = File(home, "pair.png").also { writeQrPng(link, it) }
-    println(Pairing.qr(link))
-    println("PocketCode bridge $VERSION on $baseUrl  (workspace: $dir)")
-    println("TLS key pin: $pin  (the phone trusts only this key)")
-    println("Scan the code with your phone camera, or paste this link into the app:\n  $link")
-    println("QR image: ${png.path}   Pairing code expires in 10 minutes; restart the bridge for a new one.")
-    if (host == "0.0.0.0") println("WARNING: listening on every interface. Prefer Tailscale or a LAN address.")
+    val png = File(home, "pair.svg").also { writeQrSvg(link, it) }
+    println()
+    println(Pairing.qr(link).lines().joinToString("\n") { "  $it" })
+    if (host != "127.0.0.1") Discovery.announce(host, port, name, pin)
+    println("  PocketCode  ·  scan with the app, or pick \"$name\" in it and enter ${Pairing.spaced(pairing.code)}")
+    println("  $baseUrl  ·  $dir")
+    println("  OpenCode ${ocVersion ?: ""}  ·  key ${pin.take(8)}  ·  code valid 10 min  ·  Ctrl+C to stop")
+    if (host == "0.0.0.0") println("  Listening on every interface; prefer Tailscale or a LAN address.")
+    if ("link" in opts) println("\n  $link\n  ${png.path}")
+    println()
 
     embeddedServer(
         Netty,
@@ -154,7 +170,7 @@ fun main(args: Array<String>) {
                 if (token == null) {
                     call.respondText("Pairing code is wrong or expired", status = HttpStatusCode.Unauthorized)
                 } else {
-                    println("Paired ${req.deviceName}")
+                    println("  Paired ${req.deviceName}  ·  code for another phone: ${Pairing.spaced(pairing.code)}")
                     call.json(PairResponse.serializer(), PairResponse(token, name))
                 }
             }
@@ -235,7 +251,7 @@ fun main(args: Array<String>) {
 private suspend fun handle(oc: OpenCode, rules: Rules, cmd: Command) {
     val sid = cmd.sessionId ?: error("sessionId missing")
     when (cmd.type) {
-        CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model, it.agent) }
+        CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model, it.agent, it.files) }
         CommandType.INTERRUPT -> oc.abort(sid)
         CommandType.APPROVAL_RESPOND -> {
             val r = cmd.payload<ApprovalRespond>()
@@ -281,16 +297,9 @@ private suspend inline fun <reified T> ApplicationCall.jsonList(value: List<T>) 
     respondText(ProtocolJson.encodeToString(value), ContentType.Application.Json)
 
 /** Tailscale (100.64.0.0/10) first, then any private LAN IPv4. */
-private fun privateAddress(): String? {
-    val addrs = NetworkInterface.networkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-        .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
-    return addrs.firstOrNull { val b = it.address; b[0].toInt() == 100 && (b[1].toInt() and 0xC0) == 64 }?.hostAddress
-        ?: addrs.firstOrNull { it.isSiteLocalAddress }?.hostAddress
-}
-
-private fun writeQrPng(text: String, file: File) {
-    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
-    val img = BufferedImage(m.width, m.height, BufferedImage.TYPE_INT_RGB)
-    for (x in 0 until m.width) for (y in 0 until m.height) img.setRGB(x, y, if (m[x, y]) 0x000000 else 0xFFFFFF)
-    ImageIO.write(img, "png", file)
+/** The pairing QR as an SVG file, for when the terminal can't show it (opens in any browser). */
+private fun writeQrSvg(text: String, file: File) {
+    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 4))
+    val path = buildString { for (y in 0 until m.height) for (x in 0 until m.width) if (m[x, y]) append("M$x ${y}h1v1h-1z") }
+    file.writeText("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${m.width} ${m.height}" width="512" height="512" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="$path"/></svg>""")
 }

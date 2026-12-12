@@ -94,6 +94,13 @@ import dev.pocketcode.app.NoticeItem
 import dev.pocketcode.app.TextItem
 import dev.pocketcode.app.ToolItem
 import dev.pocketcode.app.app
+import dev.pocketcode.protocol.Attachment
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.InputChip
 import dev.pocketcode.app.OcAgent
 import dev.pocketcode.app.OcCommand
 import dev.pocketcode.app.OcSession
@@ -134,6 +141,9 @@ fun ChatScreen(
     var menu by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
     var children by remember { mutableStateOf<List<OcSession>?>(null) }
+    var held by remember { mutableStateOf<TextItem?>(null) }
+    var editing by remember { mutableStateOf<TextItem?>(null) }
+    var selecting by remember { mutableStateOf<TextItem?>(null) }
     val commands by client.commands.collectAsState()
     val agents by client.agents.collectAsState()
     val agent = client.agentChoice.collectAsState().value[sessionId]
@@ -152,7 +162,8 @@ fun ChatScreen(
     }
 
     /** The composer speaks TUI: `!cmd` runs in the shell, `/name args` runs a command, anything else is a prompt. */
-    fun send(text: String) = act {
+    fun send(text: String, files: List<Attachment>) = act {
+        if (files.isNotEmpty()) return@act client.prompt(sessionId, text, files)
         if (text.startsWith("!")) return@act client.shell(sessionId, text.drop(1).trim())
         if (!text.startsWith("/")) return@act client.prompt(sessionId, text)
         val name = text.drop(1).substringBefore(' ')
@@ -178,7 +189,7 @@ fun ChatScreen(
     // Messages scroll underneath a frosted top bar and composer.
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Box(Modifier.fillMaxSize().hazeSource(chatHaze), contentAlignment = Alignment.TopCenter) {
-            Messages(chat, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH))
+            Messages(chat, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
             TopAppBar(
@@ -256,7 +267,7 @@ fun ChatScreen(
                         onModel = { picking = true },
                         onAgent = { sheet = "agents" },
                         onStop = { act { client.interrupt(sessionId) } },
-                        onSend = ::send,
+                        onSend = { t, f -> send(t, f) },
                     )
                 }
             }
@@ -264,6 +275,21 @@ fun ChatScreen(
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomH))
     }
 
+    held?.let { item ->
+        MessageActions(
+            item,
+            onDismiss = { held = null },
+            onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
+            onSelect = { selecting = item; held = null },
+            onEdit = { editing = item; held = null },
+            onDeletePart = { held = null; act { client.deletePart(sessionId, item.messageId, item.key) } },
+            onDeleteMessage = { held = null; act { client.deleteMessage(sessionId, item.messageId) } },
+        )
+    }
+    editing?.let { item ->
+        EditDialog(item.text, onDismiss = { editing = null }) { t -> editing = null; act { client.editPart(sessionId, item.messageId, item.key, t) } }
+    }
+    selecting?.let { item -> SelectDialog(item.text) { selecting = null } }
     when (sheet) {
         "todos" -> TodoSheet(chat.todos) { sheet = null }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
@@ -279,7 +305,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Messages(chat: ChatState, modifier: Modifier, padding: PaddingValues) {
+private fun Messages(chat: ChatState, modifier: Modifier, padding: PaddingValues, onHold: (TextItem) -> Unit) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
     // Stick to the newest message while the user is at the bottom; jumping, not animating, avoids flicker per token.
@@ -298,26 +324,28 @@ private fun Messages(chat: ChatState, modifier: Modifier, padding: PaddingValues
         verticalArrangement = Arrangement.spacedBy(Space.s),
         contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
     ) {
-        items(items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem()) { ItemView(it) } }
+        items(items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem()) { ItemView(it, onHold) } }
     }
 }
 
 @Composable
-private fun ItemView(item: Item) {
+private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
     val side = Modifier.padding(horizontal = Space.m)
+    // Long-press opens copy / select / edit / delete; local (unsent) prompts have nothing on the computer to change.
+    fun Modifier.hold(t: TextItem) = if (t.local || t.messageId.isEmpty()) this else combinedClickable(onClick = {}, onLongClick = { onHold(t) })
     when (item) {
         is TextItem -> when {
             item.role == "user" -> Row(side.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp),
-                    modifier = Modifier.widthIn(max = 560.dp).padding(start = 48.dp),
+                    modifier = Modifier.widthIn(max = 560.dp).padding(start = 48.dp).clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp)).hold(item),
                 ) {
-                    SelectionContainer { Text(item.text, Modifier.padding(horizontal = Space.m, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge) }
+                    Text(item.text, Modifier.padding(horizontal = Space.m, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
                 }
             }
             item.reasoning -> Expandable(side, "Thinking", item.text, mono = false)
-            else -> SelectionContainer(side) { Markdown(content = item.text, modifier = Modifier.fillMaxWidth()) }
+            else -> Markdown(content = item.text, modifier = side.fillMaxWidth().hold(item))
         }
         is ToolItem -> ToolRow(item.call, side)
         is NoticeItem -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = side.fillMaxWidth()) {
@@ -395,12 +423,17 @@ private fun Composer(
     onModel: () -> Unit,
     onAgent: () -> Unit,
     onStop: () -> Unit,
-    onSend: (String) -> Unit,
+    onSend: (String, List<Attachment>) -> Unit,
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var files by remember { mutableStateOf<List<Attachment>>(emptyList()) }
+    val context = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        files = files + uris.mapNotNull { readAttachment(context, it) }
+    }
     val text = field.text
     val c = MaterialTheme.colorScheme
-    val stop = busy && text.isBlank()
+    val stop = busy && text.isBlank() && files.isEmpty()
     val shell = text.startsWith("!")
     val matches = remember(text, commands) {
         if (!text.startsWith("/") || ' ' in text) emptyList()
@@ -413,6 +446,16 @@ private fun Composer(
         if (matches.isNotEmpty()) CommandPalette(matches) { cmd ->
             val t = "/${cmd.name} "
             field = TextFieldValue(t, TextRange(t.length))
+        }
+        if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            files.forEach { f ->
+                InputChip(
+                    selected = false,
+                    onClick = { files = files - f },
+                    label = { Text(f.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp)) },
+                    trailingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_x), "Remove ${f.filename}", Modifier.size(16.dp)) },
+                )
+            }
         }
         TextField(
             value = field,
@@ -441,6 +484,9 @@ private fun Composer(
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
             }
             Spacer(Modifier.size(Space.s))
+            IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
+                Icon(painterResource(Lucide.drawable.lucide_ic_paperclip), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
+            }
             val agentChip = remember { MutableInteractionSource() }
             Row(
                 Modifier.pressScale(agentChip).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape)
@@ -453,8 +499,8 @@ private fun Composer(
             Spacer(Modifier.weight(1f))
             val source = remember { MutableInteractionSource() }
             FilledIconButton(
-                enabled = enabled && (stop || text.isNotBlank()),
-                onClick = { if (stop) onStop() else { onSend(text.trim()); field = TextFieldValue("") } },
+                enabled = enabled && (stop || text.isNotBlank() || files.isNotEmpty()),
+                onClick = { if (stop) onStop() else { onSend(text.trim(), files); field = TextFieldValue(""); files = emptyList() } },
                 interactionSource = source,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = animateColorAsState(if (stop) c.errorContainer else c.primary, label = "act").value,
@@ -520,3 +566,63 @@ private fun AgentSheet(agents: List<OcAgent>, current: String?, onPick: (String?
         }
     }
 }
+
+/** Reads a picked file into a `data:` URL. ponytail: whole file in memory, capped at 10 MB; stream it if bigger files matter. */
+private fun readAttachment(context: android.content.Context, uri: android.net.Uri): Attachment? {
+    val cr = context.contentResolver
+    val mime = cr.getType(uri) ?: "application/octet-stream"
+    val name = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+    val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    if (bytes.size > 10 * 1024 * 1024) {
+        android.widget.Toast.makeText(context, "$name is over 10 MB", android.widget.Toast.LENGTH_SHORT).show()
+        return null
+    }
+    return Attachment(mime, name, "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MessageActions(
+    item: TextItem,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onSelect: () -> Unit,
+    onEdit: () -> Unit,
+    onDeletePart: () -> Unit,
+    onDeleteMessage: () -> Unit,
+) = ModalBottomSheet(onDismissRequest = onDismiss) {
+    Text(item.text.take(120), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+    @Composable
+    fun Action(label: String, icon: Int, danger: Boolean = false, onClick: () -> Unit) = ListItem(
+        leadingContent = { Icon(painterResource(icon), null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+        headlineContent = { Text(label, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+    Column(Modifier.padding(bottom = Space.l)) {
+        Action("Copy", Lucide.drawable.lucide_ic_copy, onClick = onCopy)
+        Action("Select text", Lucide.drawable.lucide_ic_text_cursor, onClick = onSelect)
+        if (!item.reasoning) Action("Edit", Lucide.drawable.lucide_ic_pencil, onClick = onEdit)
+        Action("Delete this part", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeletePart)
+        Action("Delete the whole message", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeleteMessage)
+    }
+}
+
+@Composable
+private fun EditDialog(text: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var t by remember { mutableStateOf(text) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit message") },
+        text = { OutlinedTextField(t, { t = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 360.dp)) },
+        confirmButton = { androidx.compose.material3.TextButton(enabled = t.isNotBlank() && t != text, onClick = { onSave(t) }) { Text("Save") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SelectDialog(text: String, onDismiss: () -> Unit) = androidx.compose.material3.AlertDialog(
+    onDismissRequest = onDismiss,
+    text = { SelectionContainer { Text(text, Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) } },
+    confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done") } },
+)

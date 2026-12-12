@@ -59,6 +59,14 @@ import dev.pocketcode.app.parsePairLink
 import dev.pocketcode.app.Link
 import dev.pocketcode.app.Pending
 import dev.pocketcode.app.app
+import dev.pocketcode.app.LOCAL_NETWORK
+import dev.pocketcode.app.hasLocalNetwork
+import dev.pocketcode.app.rememberNearbyBridges
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +77,11 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
     var pasting by remember { mutableStateOf(false) }
     val bottom = LocalBottomInset.current
     var pasted by remember { mutableStateOf<Pending.Pair?>(null) }
+    var lan by remember { mutableStateOf(context.hasLocalNetwork()) }
+    val askLan = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { lan = it }
+    // The Bridges tab is where pairing happens, so this is the moment to ask for local network access (Android 17+).
+    LaunchedEffect(Unit) { if (!lan) askLan.launch(LOCAL_NETWORK) }
+    val nearby = rememberNearbyBridges(lan).filter { n -> clients.values.none { it.server.url == n.url } }
 
     Scaffold(
         topBar = {
@@ -91,10 +104,31 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
-            if (clients.isEmpty()) {
-                EmptyBridges(Modifier.widthIn(max = Space.maxContent).padding(Space.l))
-            } else {
-                LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom + 88.dp)) {
+            LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom + 88.dp)) {
+                if (!lan) item {
+                    ListItem(
+                        leadingContent = { Icon(painterResource(Lucide.drawable.lucide_ic_wifi), null) },
+                        headlineContent = { Text("Allow access to your Wi-Fi") },
+                        supportingContent = { Text("Needed to find and reach the computer running the bridge.") },
+                        trailingContent = { TextButton(onClick = { askLan.launch(LOCAL_NETWORK) }) { Text("Allow") } },
+                    )
+                }
+                if (nearby.isNotEmpty()) {
+                    item { SectionLabel("On this Wi-Fi") }
+                    items(nearby, key = { "near-" + it.url }) { n ->
+                        ListItem(
+                            leadingContent = { Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, tint = MaterialTheme.colorScheme.primary) },
+                            headlineContent = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(n.url.removePrefix("https://"), fontFamily = Mono) },
+                            trailingContent = { Text("Pair", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) },
+                            modifier = Modifier.animateItem().clickable { pasted = Pending.Pair(n.url, "", n.pin) },
+                        )
+                    }
+                }
+                if (clients.isEmpty()) {
+                    item { EmptyBridges(Modifier.padding(Space.l)) }
+                } else {
+                    if (nearby.isNotEmpty()) item { SectionLabel("Paired") }
                     items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, onApprovals, onTools, Modifier.animateItem()) }
                 }
             }
@@ -120,9 +154,8 @@ private fun EmptyBridges(modifier: Modifier) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Step(1, "On your computer, start OpenCode:", "opencode serve")
-        Step(2, "In your project folder, start the bridge:", "bridge")
-        Step(3, "Tap Scan QR and point the phone at the code it prints, or paste the link from the top bar.", null)
+        Step(1, "In your project folder on the computer, run:", "pocketcode")
+        Step(2, "Tap Scan QR and point the phone at the code it prints, or pick the computer above and enter the six-digit code.", null)
     }
 }
 
@@ -245,6 +278,9 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Found on the network rather than scanned: no token yet, so ask for the code the terminal shows.
+    val needsCode = p.token.isBlank()
+    var code by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { if (!busy) onDone() },
         title = { Text("Pair with this computer?") },
@@ -252,15 +288,27 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text("This phone will be able to run your coding agent on:")
                 CodeChip(p.url)
+                if (needsCode) {
+                    OutlinedTextField(
+                        code, { code = it.filter(Char::isDigit).take(6) },
+                        label = { Text("Code shown on the computer") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        textStyle = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // Anyone on the Wi-Fi can announce a bridge; the key must match what the real terminal prints.
+                    p.pin?.let { Text("Check the computer shows key ${it.take(8)}", style = MaterialTheme.typography.bodySmall, fontFamily = Mono) }
+                }
                 Text("Only pair with a computer you control.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy, onClick = {
+            TextButton(enabled = !busy && (!needsCode || code.length == 6), onClick = {
                 busy = true
                 scope.launch {
-                    runCatching { BridgeClient.pair(p.url, p.token, p.pin, Build.MODEL) }
+                    runCatching { BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
                         .onSuccess {
                             context.app.store.add(it)
                             ConnectionService.start(context)
@@ -274,3 +322,9 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
         dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text("Cancel") } },
     )
 }
+
+@Composable
+private fun SectionLabel(text: String) = Text(
+    text.uppercase(), fontFamily = Mono, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(start = Space.m, top = Space.m, bottom = Space.xs),
+)

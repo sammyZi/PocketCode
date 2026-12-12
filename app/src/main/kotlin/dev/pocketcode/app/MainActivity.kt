@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -33,11 +34,15 @@ sealed interface Pending {
 class MainActivity : FragmentActivity() {
     private val pending = MutableStateFlow<Pending?>(null)
 
+    // Paired bridges live on the LAN; without this Android 17+ blocks the connection, so ask when there's one to reach.
+    private val askLan = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) app.connectAll() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         preferFastestRefreshRate()
         handle(intent)
+        if (!hasLocalNetwork()) lifecycleScope.launch { if (app.store.servers.first().isNotEmpty()) askLan.launch(LOCAL_NETWORK) }
         val auth = Auth { reason, onOk -> authenticate(reason, onOk) }
         setContent {
             val prefs by app.store.prefs.collectAsState(initial = Prefs())

@@ -123,7 +123,10 @@ object CommandType {
 
 @Serializable data class Resume(val lastEventId: Long, val epoch: String? = null)
 
-@Serializable data class Prompt(val text: String, val model: ModelRef? = null, val agent: String? = null)
+@Serializable data class Prompt(val text: String, val model: ModelRef? = null, val agent: String? = null, val files: List<Attachment> = emptyList())
+
+/** A file sent with a prompt; [url] is a `data:` URL. */
+@Serializable data class Attachment(val mime: String, val filename: String, val url: String)
 
 @Serializable data class ApprovalRespond(val approvalId: String, val decision: String)
 

@@ -20,7 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 sealed interface Item { val key: String }
-data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false) : Item
+data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false, val messageId: String = "") : Item
 data class ToolItem(override val key: String, val call: ToolCall) : Item
 data class NoticeItem(override val key: String, val text: String) : Item
 
@@ -39,7 +39,7 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
     EventType.MESSAGE_DELTA -> {
         val d = e.payload<MessageDelta>()
         val base = if (d.role == "user") dropLocal(d.text) else this
-        base.upsert(TextItem(d.partId, d.role, d.text, d.reasoning))
+        base.upsert(TextItem(d.partId, d.role, d.text, d.reasoning, messageId = d.messageId))
     }
     EventType.TOOL_CALL -> e.payload<ToolCall>().let { upsert(ToolItem(it.partId, it)) }
     EventType.MESSAGE_FINAL -> {

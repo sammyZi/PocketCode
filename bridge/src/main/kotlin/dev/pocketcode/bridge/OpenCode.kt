@@ -1,6 +1,7 @@
 package dev.pocketcode.bridge
 
 import dev.pocketcode.protocol.ApprovalRequested
+import dev.pocketcode.protocol.Attachment
 import dev.pocketcode.protocol.ApprovalResolved
 import dev.pocketcode.protocol.DiffUpdated
 import dev.pocketcode.protocol.ErrorData
@@ -96,6 +97,8 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
 
     suspend fun health(): Boolean = runCatching { http.get("global/health").status.isSuccess() }.getOrDefault(false)
 
+    suspend fun version(): String? = runCatching { json(http.get("global/health")).jsonObject.str("version") }.getOrNull()
+
     suspend fun sessions(directory: String): List<SessionInfo> =
         json(http.get("session") { parameter("directory", directory) }).jsonArray
             .map { it.jsonObject }
@@ -129,9 +132,12 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
         check(http.delete("session/$id").status.isSuccess()) { "delete failed" }
     }
 
-    suspend fun prompt(id: String, text: String, model: ModelRef?, agent: String? = null) {
+    suspend fun prompt(id: String, text: String, model: ModelRef?, agent: String? = null, files: List<Attachment> = emptyList()) {
         val body = buildJsonObject {
-            putJsonArray("parts") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+            putJsonArray("parts") {
+                if (text.isNotBlank()) add(buildJsonObject { put("type", "text"); put("text", text) })
+                files.forEach { f -> add(buildJsonObject { put("type", "file"); put("mime", f.mime); put("filename", f.filename); put("url", f.url) }) }
+            }
             if (model != null) putJsonObject("model") { put("providerID", model.providerId); put("modelID", model.modelId) }
             if (agent != null) put("agent", agent)
         }
@@ -186,10 +192,12 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
     /** Follows `/global/event` forever, reconnecting with backoff. */
     suspend fun stream(emit: suspend (Draft) -> Unit) {
         var backoff = 1_000L
+        var down = false
         while (true) {
             runCatching {
                 http.sse("global/event") {
                     backoff = 1_000L
+                    if (down) println("  OpenCode reconnected").also { down = false }
                     incoming.collect { frame ->
                         val raw = frame.data ?: return@collect
                         val frameJson = runCatching { ProtocolJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@collect
@@ -197,7 +205,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                         map(payload, frameJson.str("directory")).forEach { emit(it) }
                     }
                 }
-            }.onFailure { System.err.println("opencode stream: ${it.message}; retrying in ${backoff / 1000}s") }
+            }.onFailure { if (!down) println("  OpenCode unreachable (${it.message}); retrying…").also { down = true } }
             emit(Draft(null, EventType.ERROR, toData(ErrorData("agent_offline", "Lost the OpenCode event stream, reconnecting", true))))
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(30_000)
@@ -302,6 +310,10 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                 partText[partId] = text
                 val delta = MessageDelta(msgId, partId, roles[msgId] ?: "assistant", text, reasoning = part.str("type") == "reasoning")
                 Draft(sid, EventType.MESSAGE_DELTA, toData(delta))
+            }
+            "file" -> {
+                val name = part.str("filename") ?: part.str("mime") ?: "file"
+                Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(msgId, partId, roles[msgId] ?: "user", "Attached $name")))
             }
             "tool" -> {
                 val state = part.obj("state") ?: return null

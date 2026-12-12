@@ -27,20 +27,35 @@ class Pairing(private val file: File) {
         if (file.exists()) ProtocolJson.decodeFromString(BridgeState.serializer(), file.readText()) else BridgeState()
 
     @Volatile var pairToken: String = newToken(); private set
+    /** Six digits for phones that found the bridge on the network instead of scanning the QR. */
+    @Volatile var code: String = newCode(); private set
     @Volatile private var pairTokenIssuedAt = System.currentTimeMillis()
+    private var wrongCodes = 0
 
     val devices get() = state.devices
 
     fun rotatePairToken() {
         pairToken = newToken()
+        code = newCode()
+        wrongCodes = 0
         pairTokenIssuedAt = System.currentTimeMillis()
     }
 
-    /** Returns a device token, or null if the pairing token is wrong or older than 10 minutes. */
+    /**
+     * Returns a device token, or null if the QR token / six-digit code is wrong or older than 10 minutes.
+     * Five wrong codes burn the code (a new one is printed), so guessing 1 in 10^6 isn't practical.
+     */
     @Synchronized
     fun pair(token: String, deviceName: String): String? {
         val fresh = System.currentTimeMillis() - pairTokenIssuedAt < 10 * 60_000
-        if (!fresh || !MessageDigest.isEqual(token.toByteArray(), pairToken.toByteArray())) return null
+        val qr = MessageDigest.isEqual(token.toByteArray(), pairToken.toByteArray())
+        val digits = token.filter(Char::isDigit)
+        val byCode = digits.length == 6 && MessageDigest.isEqual(digits.toByteArray(), code.toByteArray())
+        if (!qr && digits.length == 6 && !byCode && ++wrongCodes >= 5) {
+            code = newCode(); wrongCodes = 0
+            println("  Too many wrong codes. New code: ${spaced(code)}")
+        }
+        if (!fresh || !(qr || byCode)) return null
         rotatePairToken() // one-time
         val deviceToken = newToken()
         state = state.copy(devices = state.devices + Device(deviceName.take(64), hash(deviceToken), java.time.Instant.now().toString()))
@@ -73,6 +88,10 @@ class Pairing(private val file: File) {
 
     companion object {
         private val random = SecureRandom()
+
+        fun newCode(): String = random.nextInt(1_000_000).toString().padStart(6, '0')
+
+        fun spaced(code: String) = code.chunked(3).joinToString(" ")
 
         fun newToken(): String = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 
