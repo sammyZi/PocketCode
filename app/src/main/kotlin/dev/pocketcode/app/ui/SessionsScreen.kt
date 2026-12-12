@@ -1,6 +1,19 @@
 package dev.pocketcode.app.ui
 
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -58,13 +71,23 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-private data class Row(val client: BridgeClient, val session: SessionInfo, val chat: ChatState?)
+private data class Row(val client: BridgeClient, val session: SessionInfo, val chat: ChatState?) {
+    val key get() = client.server.id + "/" + session.id
+}
+
+/** What the phone marks on a session (pinned, unread, muted), shown on its row. */
+private data class Marks(val pinned: Boolean, val unread: Boolean, val muted: Boolean)
 
 /** Sessions of one bridge ([serverId]) or, as the home tab, of every paired bridge (null). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, String) -> Unit) {
-    val all by LocalContext.current.app.clients.collectAsState()
+    val context = LocalContext.current
+    val app = context.app
+    val all by app.clients.collectAsState()
+    val pinned by app.store.marks("pinned").collectAsState(emptySet())
+    val unread by app.store.marks("unread").collectAsState(emptySet())
+    val muted by app.store.marks("muted").collectAsState(emptySet())
     val clients = if (serverId == null) all.values.toList() else listOfNotNull(all[serverId])
     if (serverId != null && clients.isEmpty()) return onBack()
     val rows by remember(clients) {
@@ -80,6 +103,21 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Row?>(null) }
     var deleting by remember { mutableStateOf<Row?>(null) }
+    var info by remember { mutableStateOf<Pair<Row, List<Pair<String, String>>>?>(null) }
+    var media by remember { mutableStateOf<Pair<Row, List<BridgeClient.Media>>?>(null) }
+    // Export: the text waits here while the system's "Save to…" picker is open.
+    var exporting by remember { mutableStateOf<String?>(null) }
+    val written = { uri: android.net.Uri? ->
+        val text = exporting
+        exporting = null
+        if (uri != null && text != null) scope.launch {
+            runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) } }
+                .onSuccess { snack.showSnackbar("Exported") }.onFailure { snack.showSnackbar("Couldn't save: ${it.message}") }
+        }
+        Unit
+    }
+    val saveJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), written)
+    val saveMarkdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown"), written)
 
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { snack.showSnackbar(it.message ?: "Something went wrong") } }
     LaunchedEffect(clients.map { it.server.id }) { clients.forEach { c -> runCatching { c.refresh() } } }
@@ -135,15 +173,40 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     Modifier.widthIn(max = Space.maxContent).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + bottom + 88.dp),
                 ) {
-                    items(rows, key = { it.client.server.id + it.session.id }) { r ->
+                    items(rows.sortedByDescending { it.key in pinned }, key = { it.key }) { r ->
+                        val k = r.key
+                        fun mark(kind: String, on: Boolean) = scope.launch { app.store.mark(kind, k, on) }
                         SessionRow(
                             r,
+                            Marks(k in pinned, k in unread, k in muted),
                             showBridge = serverId == null && clients.size > 1,
-                            onOpen = { onOpen(r.client.server.id, r.session.id) },
-                            onRename = { renaming = r },
-                            onDelete = { deleting = r },
+                            onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
                             modifier = Modifier.animateItem(),
-                        )
+                        ) { action ->
+                            val id = r.session.id
+                            when (action) {
+                                "pin" -> mark("pinned", k !in pinned)
+                                "rename" -> renaming = r
+                                "copy" -> {
+                                    val cb = context.getSystemService(android.content.ClipboardManager::class.java)
+                                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Session ID", id))
+                                    act { snack.showSnackbar("Session ID copied") }
+                                }
+                                "unread" -> mark("unread", k !in unread)
+                                "mute" -> mark("muted", k !in muted)
+                                "compact" -> act { r.client.compact(id); snack.showSnackbar("Compacting “${r.session.title}”") }
+                                "fork" -> act { onOpen(r.client.server.id, r.client.fork(id)) }
+                                "json" -> act { exporting = r.client.exportJson(id); saveJson.launch("${fileName(r.session.title)}.json") }
+                                "markdown" -> act {
+                                    if (r.client.chats.value[id] == null) r.client.open(id)
+                                    exporting = markdown(r.session.title, r.client.chats.value[id] ?: ChatState())
+                                    saveMarkdown.launch("${fileName(r.session.title)}.md")
+                                }
+                                "media" -> act { media = r to r.client.media(id) }
+                                "info" -> act { info = r to r.client.details(id) }
+                                "delete" -> deleting = r
+                            }
+                        }
                     }
                 }
             }
@@ -159,6 +222,52 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     renaming?.let { r ->
         TextPrompt("Rename session", r.session.title, "Title", onDismiss = { renaming = null }) { renaming = null; act { r.client.rename(r.session.id, it) } }
     }
+    info?.let { (r, rows) ->
+        AlertDialog(
+            onDismissRequest = { info = null },
+            title = { Text("Session info") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                        rows.forEach { (label, value) ->
+                            Column {
+                                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(value, style = MaterialTheme.typography.bodyMedium, fontFamily = if (label in setOf("ID", "Folder", "Parent")) Mono else null)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { info = null }) { Text("Done") } },
+        )
+    }
+    media?.let { (r, files) ->
+        AlertDialog(
+            onDismissRequest = { media = null },
+            title = { Text("Session media") },
+            text = {
+                if (files.isEmpty()) Text("No files were sent or made in “${r.session.title}”.")
+                else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                    files.forEach { f ->
+                        val image = remember(f) {
+                            f.bytes?.takeIf { f.mime.startsWith("image/") }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                        }
+                        if (image != null) androidx.compose.foundation.Image(
+                            image, f.name, Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(MaterialTheme.shapes.medium),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(if (image != null) Lucide.drawable.lucide_ic_image else Lucide.drawable.lucide_ic_file), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(Space.s))
+                            Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            f.bytes?.let { Text(android.text.format.Formatter.formatShortFileSize(context, it.size.toLong()), style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { media = null }) { Text("Done") } },
+        )
+    }
     deleting?.let { r ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -171,17 +280,27 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
 }
 
 @Composable
-private fun SessionRow(r: Row, showBridge: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, modifier: Modifier) {
+private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var export by remember { mutableStateOf(false) }
     val s = r.session
     val busy = r.chat?.busy == true
     val pending = r.chat?.approvals?.size ?: 0
     val time = DateUtils.getRelativeTimeSpanString(s.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
     val folder = s.directory.substringAfterLast('\\').substringAfterLast('/')
+    val cs = MaterialTheme.colorScheme
     ListItem(
         modifier = modifier.clickable(onClick = onOpen),
         headlineContent = {
-            Text(s.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (marks.unread) Box(Modifier.size(8.dp).background(cs.primary, CircleShape))
+                Text(
+                    s.title.ifBlank { "Untitled" }, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (marks.unread) FontWeight.SemiBold else null,
+                )
+                if (marks.pinned) Icon(painterResource(Lucide.drawable.lucide_ic_pin), "Pinned", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+                if (marks.muted) Icon(painterResource(Lucide.drawable.lucide_ic_bell_off), "Muted", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+            }
         },
         supportingContent = {
             val where = if (showBridge) "${r.client.server.name} · $folder" else folder
@@ -199,18 +318,62 @@ private fun SessionRow(r: Row, showBridge: Boolean, onOpen: () -> Unit, onRename
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (pending > 0) Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text("$pending") }
+                if (pending > 0) Badge(containerColor = cs.tertiary) { Text("$pending") }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${s.title}") }
+                    IconButton(onClick = { menu = true; export = false }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${s.title}") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
-                        DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+                        @Composable
+                        fun item(label: String, icon: Int, action: String, color: androidx.compose.ui.graphics.Color = cs.onSurface) = DropdownMenuItem(
+                            text = { Text(label, color = color) },
+                            leadingIcon = { Icon(painterResource(icon), null, Modifier.size(20.dp), tint = color) },
+                            onClick = { menu = false; onAction(action) },
+                        )
+                        item(if (marks.pinned) "Unpin" else "Pin", if (marks.pinned) Lucide.drawable.lucide_ic_pin_off else Lucide.drawable.lucide_ic_pin, "pin")
+                        item("Rename", Lucide.drawable.lucide_ic_pencil, "rename")
+                        item("Copy session ID", Lucide.drawable.lucide_ic_copy, "copy")
+                        item(if (marks.unread) "Mark as read" else "Mark as unread", if (marks.unread) Lucide.drawable.lucide_ic_mail_open else Lucide.drawable.lucide_ic_mail, "unread")
+                        item(if (marks.muted) "Unmute" else "Mute", if (marks.muted) Lucide.drawable.lucide_ic_bell else Lucide.drawable.lucide_ic_bell_off, "mute")
+                        HorizontalDivider()
+                        item("Compact", Lucide.drawable.lucide_ic_fold_vertical, "compact")
+                        item("Fork", Lucide.drawable.lucide_ic_git_fork, "fork")
+                        DropdownMenuItem(
+                            text = { Text("Export") },
+                            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_share_2), null, Modifier.size(20.dp)) },
+                            trailingIcon = { Icon(painterResource(if (export) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(18.dp)) },
+                            onClick = { export = !export },
+                        )
+                        if (export) {
+                            DropdownMenuItem(text = { Text("As Markdown") }, onClick = { menu = false; onAction("markdown") }, modifier = Modifier.padding(start = Space.l))
+                            DropdownMenuItem(text = { Text("As JSON") }, onClick = { menu = false; onAction("json") }, modifier = Modifier.padding(start = Space.l))
+                        }
+                        item("Session media", Lucide.drawable.lucide_ic_images, "media")
+                        item("Session info", Lucide.drawable.lucide_ic_info, "info")
+                        HorizontalDivider()
+                        item("Delete session", Lucide.drawable.lucide_ic_trash_2, "delete", cs.error)
                     }
                 }
             }
         },
     )
 }
+
+/** A session's chat as Markdown: prompts as quotes, replies as they are, tools as one line with their input. */
+private fun markdown(title: String, chat: ChatState): String = buildString {
+    append("# ").append(title.ifBlank { "Untitled" }).append("\n\n")
+    chat.items.forEach { item ->
+        when (item) {
+            is dev.pocketcode.app.TextItem -> when {
+                item.reasoning -> {}
+                item.role == "user" -> append(item.text.lines().joinToString("\n") { "> $it" }).append("\n\n")
+                else -> append(item.text.trim()).append("\n\n")
+            }
+            is dev.pocketcode.app.ToolItem -> append("- `").append(item.call.name).append("` ").append(item.call.input.lineSequence().firstOrNull().orEmpty()).append("\n\n")
+            is dev.pocketcode.app.NoticeItem -> append("_").append(item.text).append("_\n\n")
+        }
+    }
+}
+
+private fun fileName(title: String) = title.ifBlank { "session" }.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().take(60).ifBlank { "session" }
 
 @Composable
 private fun NewSessionDialog(clients: List<BridgeClient>, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String) -> Unit) {

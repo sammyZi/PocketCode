@@ -75,6 +75,7 @@ private data class Ask(val title: String, val text: String, val confirm: String,
 @Composable
 fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit, onTerminal: (String) -> Unit, onChanges: (String) -> Unit, onSession: (String) -> Unit) {
     val client = LocalContext.current.app.clients.collectAsState().value[serverId] ?: return onBack()
+    if (client.server.direct) return DirectTools(client, onBack, onFiles, onTerminal, onChanges, onSession)
     val dir = client.info?.defaultDirectory
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<Map<String, JsonElement?>>(emptyMap()) }
@@ -232,6 +233,149 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         }
         if (v.isEmpty()) PromptDialog("Upgrade OpenCode", "Version, like 1.20.0", "Upgrade", onDismiss = { upgradeTo = null }, onOk = run)
         else ConfirmDialog("Upgrade OpenCode to v$v?", "Installs it on the computer the same way OpenCode was installed. Running sessions may stop.", "Upgrade", { upgradeTo = null }) { run(v) }
+    }
+    ask?.let { a -> ConfirmDialog(a.title, a.text, a.confirm, { ask = null }) { ask = null; act(a.action) } }
+}
+
+/**
+ * The same screen for OpenCode 2.x paired directly, from its own API: server and git, providers (integrations, API keys),
+ * MCP servers, skills, agents, commands, projects and worktrees, and reloading config. 1.x-only parts (LSP, formatters,
+ * the TUI, upgrades, config editing) aren't in that API, so they aren't here.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DirectTools(client: dev.pocketcode.app.BridgeClient, onBack: () -> Unit, onFiles: (String) -> Unit, onTerminal: (String) -> Unit, onChanges: (String) -> Unit, onSession: (String) -> Unit) {
+    val serverId = client.server.id
+    val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<Map<String, JsonElement?>>(emptyMap()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var ask by remember { mutableStateOf<Ask?>(null) }
+    var keyFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var newWorktree by remember { mutableStateOf(false) }
+    var worktree by remember { mutableStateOf<String?>(null) }
+    suspend fun load() = coroutineScope {
+        val location = runCatching { client.api("location") }.getOrNull()
+        val project = (location as? JsonObject)?.get("project").str("id")
+        val routes = listOf("info", "vcs", "integration", "mcp", "skill", "agent", "command", "project")
+        data = routes.map { r -> r to async { runCatching { client.api(r) }.getOrNull() } }.associate { (r, d) -> r to d.await() } +
+            ("location" to location) + ("worktree" to project?.let { runCatching { client.api("worktree?projectID=$it") }.getOrNull() })
+    }
+    fun act(block: suspend () -> Unit) = scope.launch { runCatching { block(); load() }.onFailure { error = it.message } }
+    fun startIn(directory: String) = scope.launch { runCatching { onSession(client.create(null, directory).id) }.onFailure { error = it.message } }
+    LaunchedEffect(Unit) { load() }
+    fun list(k: String) = ((data[k] as? JsonObject)?.get("data") ?: data[k]) as? JsonArray ?: JsonArray(emptyList())
+    val location = data["location"] as? JsonObject
+    val projectId = location?.get("project").str("id")
+    val dir = location.str("directory")
+
+    val sections: List<Pair<String, List<ToolEntry>>> = remember(data) {
+        val info = data["info"]
+        val branch = ((data["vcs"] as? JsonObject)?.get("data") as? JsonObject)?.get("branch").str("current")
+        listOf(
+            "Server" to listOfNotNull(
+                ToolEntry("OpenCode", info.str("version")?.let { "v$it" }, if (info != null) "healthy" else "unreachable", info != null),
+                dir?.let { ToolEntry("Project", it) },
+                branch?.let { ToolEntry("Git branch", it) },
+                branch?.let { ToolEntry("Uncommitted changes", "Diff of the working tree", onClick = { onChanges(serverId) }) },
+                ToolEntry("Browse files", dir, onClick = { onFiles(serverId) }),
+                ToolEntry("Open a terminal", dir, onClick = { onTerminal(serverId) }),
+            ),
+            "Providers" to list("integration").map { it.jsonObject }
+                .sortedWith(compareBy({ it["connections"]?.jsonArray.isNullOrEmpty() }, { it.str("name") }))
+                .map { p ->
+                    val id = p.str("id").orEmpty()
+                    val name = p.str("name") ?: id
+                    val on = !p["connections"]?.jsonArray.isNullOrEmpty()
+                    val byKey = p["methods"]?.jsonArray.orEmpty().any { it.str("type") == "key" }
+                    ToolEntry(name, null, if (on) "connected" else if (byKey) "add key" else "on computer", on, onClick = {
+                        if (byKey) keyFor = id to name else error = "Connect $name on the computer: opencode auth"
+                    })
+                },
+            "MCP servers" to list("mcp").map { it.jsonObject }.map { m ->
+                val name = m.str("name").orEmpty()
+                when (val status = m["status"].str("status") ?: "unknown") {
+                    "connected", "disabled" -> ToolEntry(m.str("title") ?: name, null, status, status == "connected", toggle = status == "connected", onClick = {
+                        act { client.api("experimental/mcp/$name/${if (status == "connected") "disconnect" else "connect"}", HttpMethod.Post, directory = dir) }
+                    })
+                    "needs_auth" -> ToolEntry(m.str("title") ?: name, "Sign in on the computer: opencode mcp auth", "sign in", false)
+                    else -> ToolEntry(m.str("title") ?: name, m["status"].str("error"), status.replace('_', ' '), false, onClick = {
+                        act { client.api("experimental/mcp/$name/connect", HttpMethod.Post, directory = dir) }
+                    })
+                }
+            },
+            "Skills" to list("skill").map { ToolEntry(it.str("name").orEmpty(), it.str("description")) },
+            "Agents" to list("agent").map { it.jsonObject }.filter { it.str("hidden") != "true" }
+                .map { ToolEntry(it.str("name") ?: it.str("id").orEmpty(), it.str("description"), it.str("mode")) },
+            "Commands" to list("command").map { ToolEntry("/" + it.str("name").orEmpty(), it.str("description")) },
+            "Projects" to list("project").map { it.jsonObject }.map { p ->
+                val root = p.str("canonical").orEmpty()
+                ToolEntry(p.str("name") ?: root.substringAfterLast('/').substringAfterLast('\\'), root, "new session", onClick = { startIn(root) })
+            },
+            "Worktrees" to list("worktree").map { it.str("directory").orEmpty() }.map { d ->
+                ToolEntry(d.substringAfterLast('/').substringAfterLast('\\'), d, onClick = { worktree = d })
+            } + listOfNotNull(projectId?.let { ToolEntry("New worktree", "A separate checkout on its own branch, for a parallel session", onClick = { newWorktree = true }) }),
+            "Maintenance" to listOf(
+                ToolEntry("Reload config", "OpenCode reads its config, agents, commands and MCP servers again", onClick = {
+                    ask = Ask("Reload OpenCode's config?", "Running sessions keep going; new settings apply from the next step.", "Reload") { client.api("location/reload", HttpMethod.Post, directory = dir) }
+                }),
+            ),
+        ).filter { it.second.isNotEmpty() }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("OpenCode") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                actions = { IconButton(onClick = { act { } }) { Icon(painterResource(Lucide.drawable.lucide_ic_refresh_cw), "Refresh") } },
+            )
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.l)) {
+                error?.let { item { Text(it, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error) } }
+                if (data.isEmpty()) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                sections.forEach { (title, rows) ->
+                    item(key = "h-$title") {
+                        Text(title.uppercase(), fontFamily = Mono, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = Space.m, top = Space.l, bottom = Space.xs))
+                    }
+                    items(rows, key = { "$title-${it.title}-${it.detail}" }) { r -> ToolRow(r) }
+                }
+            }
+        }
+    }
+
+    keyFor?.let { (id, name) ->
+        PromptDialog("$name API key", "Key", "Save", onDismiss = { keyFor = null }) { key ->
+            keyFor = null
+            act { client.api("integration/$id/connect/key", HttpMethod.Post, buildJsonObject { put("key", key.trim()) }, dir) }
+        }
+    }
+    if (newWorktree) PromptDialog("New worktree", "Name (also the branch)", "Create and start a session", onDismiss = { newWorktree = false }) { name ->
+        newWorktree = false
+        scope.launch {
+            runCatching {
+                val w = client.api("worktree", HttpMethod.Post, buildJsonObject { put("projectID", projectId); put("name", name.trim()) })
+                onSession(client.create(null, w.str("directory")!!).id)
+            }.onFailure { error = it.message }
+        }
+    }
+    worktree?.let { d ->
+        AlertDialog(
+            onDismissRequest = { worktree = null },
+            title = { Text(d.substringAfterLast('/').substringAfterLast('\\')) },
+            text = { Text(d, fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = { worktree = null; startIn(d) }) { Text("Start a session here") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    worktree = null
+                    ask = Ask("Remove this worktree?", "Deletes the folder $d and its uncommitted changes. The branch stays.", "Remove") {
+                        client.api("worktree", HttpMethod.Delete, buildJsonObject { put("projectID", projectId); put("directory", d); put("force", false) })
+                    }
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+        )
     }
     ask?.let { a -> ConfirmDialog(a.title, a.text, a.confirm, { ask = null }) { ask = null; act(a.action) } }
 }

@@ -36,7 +36,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,6 +61,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -153,14 +156,15 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
                 // The art moves faster than the text, so the page has depth as you swipe.
                 translationX = offset() * size.width * 0.35f
                 alpha = 1f - offset().absoluteValue.coerceAtMost(1f) * 0.7f
-            }) {
-                when (index) {
-                    0 -> DoneCard()
-                    1 -> ApproveCard()
-                    else -> PairedCard()
-                }
-            }
+            })
         }
+        // A few lines from the real UI, straight on the paper under the art.
+        Snippet(
+            p.accent, visible = pager.settledPage == index,
+            modifier = Modifier.height(96.dp).graphicsLayer { translationX = offset() * size.width * 0.15f },
+            lines = when (index) { 0 -> doneLines(p.accent); 1 -> approveLines(p.accent); else -> pairedLines(p.accent) },
+        )
+        Spacer(Modifier.height(Space.l))
         Text(
             "0${index + 1} — ${p.eyebrow}", fontFamily = Mono, fontSize = 12.sp, letterSpacing = 0.18.em,
             color = lerp(p.accent, Ink, 0.45f),
@@ -175,7 +179,7 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
 
 /** The doodle in two tinted layers over a soft blob; the accent drifts a little against the ink so it feels alive. */
 @Composable
-private fun Illustration(p: Page, modifier: Modifier, card: @Composable BoxScope.() -> Unit) {
+private fun Illustration(p: Page, modifier: Modifier) {
     val t by rememberInfiniteTransition(label = "doodle").animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(9_000, easing = LinearEasing)), label = "t")
     Box(modifier.widthIn(max = 440.dp).fillMaxWidth().aspectRatio(1.05f)) {
         Canvas(Modifier.fillMaxSize()) {
@@ -198,7 +202,6 @@ private fun Illustration(p: Page, modifier: Modifier, card: @Composable BoxScope
             contentScale = ContentScale.FillWidth, colorFilter = ColorFilter.tint(p.accent),
         )
         Image(painterResource(p.ink), null, art, contentScale = ContentScale.FillWidth, colorFilter = ColorFilter.tint(Ink))
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).graphicsLayer { rotationZ = -3f; translationY = sin(t + 1f) * 3.dp.toPx() }, content = card)
     }
 }
 
@@ -221,44 +224,82 @@ private fun Progress(pager: PagerState, modifier: Modifier) {
     }
 }
 
-/** A small white card from the real UI, like a sticker on the illustration. */
+/**
+ * Lines from the real UI set straight on the paper, no box: they arrive one by one when the page comes into view,
+ * the way a run streams in on the phone.
+ */
 @Composable
-private fun Sticker(content: @Composable () -> Unit) = Column(
-    Modifier.shadow(12.dp, RoundedCornerShape(16.dp), ambientColor = Ink, spotColor = Ink).clip(RoundedCornerShape(16.dp))
-        .background(Card).padding(horizontal = 14.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-) { content() }
-
-@Composable
-private fun Code(text: String, color: Color = Ink) = Text(text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 18.sp, color = color, maxLines = 1)
-
-@Composable
-private fun DoneCard() = Sticker {
-    Code("✓ edit  token.ts  +42 −17", Muted)
-    Code("✓ bash  npm test · 128 passed", Color(0xFF5E81AC))
-    Text("Done. Token refresh is atomic now.", color = Ink, style = MaterialTheme.typography.labelLarge)
-}
-
-@Composable
-private fun ApproveCard() = Sticker {
-    Text("Run a shell command?", color = Ink, style = MaterialTheme.typography.labelLarge)
-    Code("$ git push origin main", Muted)
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Deny", color = Ink, style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.clip(CircleShape).background(Paper).padding(horizontal = 14.dp, vertical = 6.dp))
-        Text("Approve", color = Paper, style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.clip(CircleShape).background(Ink).padding(horizontal = 14.dp, vertical = 6.dp))
+private fun Snippet(accent: Color, visible: Boolean, modifier: Modifier, lines: List<@Composable () -> Unit>) {
+    var shown by remember { mutableIntStateOf(0) }
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        for (i in shown until lines.size) { delay(if (i == 0) 250 else 420); shown = i + 1 }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        lines.forEachIndexed { i, line ->
+            AnimatedVisibility(i < shown, enter = fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 2 }) { line() }
+        }
     }
 }
 
+// Aurora green and red, darkened enough to read on Snow Storm paper.
+private val Added = Color(0xFF4E7F3A)
+private val Removed = Color(0xFFB0464F)
+private val Frost = Color(0xFF5E81AC)
+
+/** A tool that finished: a small filled check, the tool's name, what it touched, then its result. */
 @Composable
-private fun PairedCard() = Sticker {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(16.dp), tint = Ink)
-        Spacer(Modifier.width(6.dp))
-        Text("Dev PC", color = Ink, style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.width(Space.s))
-        Box(Modifier.size(7.dp).background(Color(0xFFA3BE8C), CircleShape))
+private fun Step(tool: String, target: String, accent: Color, tail: @Composable () -> Unit = {}) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.size(18.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(Lucide.drawable.lucide_ic_check), null, Modifier.size(11.dp), tint = Paper)
     }
-    Code("code 941 629 · key -7pXPL2g", Muted)
+    Spacer(Modifier.width(10.dp))
+    Text(tool, fontFamily = Mono, fontSize = 13.sp, color = Muted)
+    Spacer(Modifier.width(8.dp))
+    Text(target, fontFamily = Mono, fontSize = 13.sp, color = Ink, fontWeight = FontWeight.Medium)
+    Spacer(Modifier.width(8.dp))
+    tail()
 }
+
+@Composable
+private fun Count(text: String, color: Color) = Text(
+    text, fontFamily = Mono, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color,
+    modifier = Modifier.clip(CircleShape).background(color.copy(alpha = 0.13f)).padding(horizontal = 7.dp, vertical = 1.dp),
+)
+
+@Composable
+private fun Code(text: String, color: Color = Ink) = Text(text, fontFamily = Mono, fontSize = 13.sp, lineHeight = 19.sp, color = color, maxLines = 1)
+
+private fun doneLines(accent: Color): List<@Composable () -> Unit> = listOf(
+    { Step("edit", "token.ts", Added) { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { Count("+42", Added); Count("−17", Removed) } } },
+    { Step("bash", "npm test", Frost) { Text("128 passed", fontFamily = Mono, fontSize = 13.sp, color = Frost) } },
+    { Text("Done. Token refresh is atomic now.", color = Ink, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 28.dp)) },
+)
+
+private fun approveLines(accent: Color): List<@Composable () -> Unit> = listOf(
+    { Text("Run a shell command?", color = Ink, style = MaterialTheme.typography.titleSmall) },
+    { Code("$ git push origin main", Muted) },
+    {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Deny", color = Ink, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.clip(CircleShape).background(Ink.copy(alpha = 0.08f)).padding(horizontal = 14.dp, vertical = 6.dp))
+            Text("Approve", color = Paper, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.clip(CircleShape).background(Ink).padding(horizontal = 14.dp, vertical = 6.dp))
+        }
+    },
+)
+
+private fun pairedLines(accent: Color): List<@Composable () -> Unit> = listOf(
+    {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(16.dp), tint = Ink)
+            Spacer(Modifier.width(8.dp))
+            Text("Dev PC", color = Ink, style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.width(Space.s))
+            Box(Modifier.size(7.dp).background(Added, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text("12 ms", fontFamily = Mono, fontSize = 12.sp, color = Added)
+        }
+    },
+    { Code("10.0.0.24:4096 · Local network", Muted) },
+)

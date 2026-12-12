@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pocketcode.protocol.ProtocolJson
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +59,14 @@ class Store(private val context: Context) {
 
     suspend fun remove(id: String) {
         context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.id == id }) }
+    }
+
+    /** Marks kept on this phone for sessions: [kind] is pinned, unread or muted; keys are "serverId/sessionId". */
+    fun marks(kind: String): Flow<Set<String>> = context.dataStore.data.map { it[stringSetPreferencesKey("marks.$kind")].orEmpty() }
+
+    suspend fun mark(kind: String, key: String, on: Boolean) {
+        val k = stringSetPreferencesKey("marks.$kind")
+        context.dataStore.edit { p -> p[k] = p[k].orEmpty().let { if (on) it + key else it - key } }
     }
 
     private fun decode(s: String?): List<Server> = s?.let { ProtocolJson.decodeFromString<List<Server>>(it) } ?: emptyList()

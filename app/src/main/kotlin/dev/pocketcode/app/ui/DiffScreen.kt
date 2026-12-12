@@ -82,7 +82,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text(if (git) "Uncommitted changes" else "Changed files") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-                actions = { if (git) TextButton(onClick = { applying = true }) { Text("Apply patch") } },
+                actions = { if (git && !client.server.direct) TextButton(onClick = { applying = true }) { Text("Apply patch") } },
             )
         },
     ) { pad ->

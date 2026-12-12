@@ -148,7 +148,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            SearchMode.entries.forEach { m -> FilterChip(mode == m, { mode = m; search() }, label = { Text(m.label) }) }
+                            SearchMode.entries.filter { !client.server.direct || it == SearchMode.Names }.forEach { m -> FilterChip(mode == m, { mode = m; search() }, label = { Text(m.label) }) }
                         }
                     }
                 }

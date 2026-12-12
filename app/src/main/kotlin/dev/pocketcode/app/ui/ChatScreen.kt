@@ -155,7 +155,12 @@ fun ChatScreen(
         app.visibleSession = sessionId
         onDispose { if (app.visibleSession == sessionId) app.visibleSession = null }
     }
-    LaunchedEffect(sessionId) { runCatching { client.open(sessionId) }.onFailure { snack.showSnackbar("Couldn't load history: ${it.message}") } }
+    // Until the history arrives, show a spinner, not the empty-session hint.
+    var loaded by remember(sessionId) { mutableStateOf(false) }
+    LaunchedEffect(sessionId) {
+        runCatching { client.open(sessionId) }.onFailure { snack.showSnackbar("Couldn't load history: ${it.message}") }
+        loaded = true
+    }
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { snack.showSnackbar(it.message ?: "Failed") } }
     fun share() = act {
         val url = client.share(sessionId) ?: return@act snack.showSnackbar("Shared, but OpenCode returned no link").let { }
@@ -174,8 +179,8 @@ fun ChatScreen(
             "compact" -> client.compact(sessionId)
             "undo" -> client.undo(sessionId)
             "redo" -> client.redo(sessionId)
-            "share" -> share()
-            "unshare" -> { client.unshare(sessionId); snack.showSnackbar("No longer shared") }
+            "share" -> if (client.server.direct) client.prompt(sessionId, text) else share()
+            "unshare" -> if (client.server.direct) client.prompt(sessionId, text) else { client.unshare(sessionId); snack.showSnackbar("No longer shared") }
             "models" -> picking = true
             "agents" -> sheet = "agents"
             in commands.map { it.name } -> client.command(sessionId, name, args)
@@ -191,7 +196,7 @@ fun ChatScreen(
     // Messages scroll underneath a frosted top bar and composer.
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Box(Modifier.fillMaxSize().hazeSource(chatHaze).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-            Messages(chat, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
+            Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
             TopAppBar(
@@ -234,7 +239,8 @@ fun ChatScreen(
                             Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
                             Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { sheet = "undo" }
                             Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { sheet = "redo" }
-                            Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
+                            // OpenCode 2's own API has no share links.
+                            if (!client.server.direct) Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
                         }
                     }
                 },
@@ -280,6 +286,8 @@ fun ChatScreen(
     held?.let { item ->
         MessageActions(
             item,
+            // OpenCode 2 can't edit or delete messages; only copy and select there.
+            editable = !client.server.direct,
             onDismiss = { held = null },
             onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
             onSelect = { selecting = item; held = null },
@@ -319,14 +327,18 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Messages(chat: ChatState, modifier: Modifier, padding: PaddingValues, onHold: (TextItem) -> Unit) {
+private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, padding: PaddingValues, onHold: (TextItem) -> Unit) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
     // Stick to the newest message while the user is at the bottom; jumping, not animating, avoids flicker per token.
     SideEffect { if (list.firstVisibleItemIndex <= 1) list.requestScrollToItem(0) }
     if (items.isEmpty()) {
         Box(modifier.padding(padding).padding(Space.l), contentAlignment = Alignment.Center) {
-            Text("Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            if (!loaded) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                CircularProgressIndicator()
+                Text("Loading messages…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            else Text("Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         }
         return
     }
@@ -670,6 +682,7 @@ private fun readAttachment(context: android.content.Context, uri: android.net.Ur
 @Composable
 private fun MessageActions(
     item: TextItem,
+    editable: Boolean,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onSelect: () -> Unit,
@@ -688,9 +701,11 @@ private fun MessageActions(
     Column(Modifier.padding(bottom = Space.l)) {
         Action("Copy", Lucide.drawable.lucide_ic_copy, onClick = onCopy)
         Action("Select text", Lucide.drawable.lucide_ic_text_cursor, onClick = onSelect)
-        if (!item.reasoning) Action("Edit", Lucide.drawable.lucide_ic_pencil, onClick = onEdit)
-        Action("Delete this part", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeletePart)
-        Action("Delete the whole message", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeleteMessage)
+        if (editable) {
+            if (!item.reasoning) Action("Edit", Lucide.drawable.lucide_ic_pencil, onClick = onEdit)
+            Action("Delete this part", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeletePart)
+            Action("Delete the whole message", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeleteMessage)
+        }
     }
 }
 

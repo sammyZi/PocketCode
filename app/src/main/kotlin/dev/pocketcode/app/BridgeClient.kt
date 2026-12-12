@@ -266,6 +266,57 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
     }
 
+    // ---- session menu (OpenCode 2.x's own API) ----
+
+    private fun needsDirect() { if (!direct) throw IOException("Pair with OpenCode 2 directly for this.") }
+
+    /** OpenCode's own export of a session (info, messages, everything), as pretty JSON. */
+    suspend fun exportJson(sessionId: String): String {
+        needsDirect()
+        val json = kotlinx.serialization.json.Json { prettyPrint = true }
+        return json.encodeToString(JsonElement.serializer(), api("experimental/session/$sessionId/export").data)
+    }
+
+    /** Label/value rows for the Session info sheet. */
+    suspend fun details(sessionId: String): List<Pair<String, String>> {
+        needsDirect()
+        val s = api("session/$sessionId").data.jsonObject
+        val t = s.obj("time")
+        val tok = s.obj("tokens")
+        fun date(k: String) = t?.num(k)?.toLong()?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
+        return listOfNotNull(
+            "Title" to s.str("title").orEmpty().ifBlank { "Untitled" },
+            "ID" to s.str("id").orEmpty(),
+            "Folder" to s.obj("location")?.str("directory").orEmpty(),
+            s.str("parentID")?.let { "Parent" to it },
+            s.str("agent")?.let { "Agent" to it },
+            s.obj("model")?.let { "Model" to "${it.str("providerID")}/${it.str("id")}" + (it.str("variant")?.takeIf { v -> v != "default" }?.let { v -> " ($v)" } ?: "") },
+            date("created")?.let { "Created" to it },
+            date("updated")?.let { "Updated" to it },
+            s.str("outcome")?.let { "Last run" to it },
+            "Cost" to "$" + "%.4f".format(s.num("cost") ?: 0.0),
+            tok?.let { "Tokens" to "%,d in · %,d out · %,d reasoning".format(it.num("input")?.toLong() ?: 0, it.num("output")?.toLong() ?: 0, it.num("reasoning")?.toLong() ?: 0) },
+            tok?.obj("cache")?.let { "Cache" to "%,d read · %,d written".format(it.num("read")?.toLong() ?: 0, it.num("write")?.toLong() ?: 0) },
+        )
+    }
+
+    class Media(val name: String, val mime: String, val bytes: ByteArray?)
+
+    /** Files sent with prompts (OpenCode keeps them base64 in the message) and files tools produced. */
+    suspend fun media(sessionId: String): List<Media> {
+        needsDirect()
+        return api("session/$sessionId/message?limit=200&order=asc").data.jsonArray.map { it.jsonObject }.flatMap { m ->
+            val sent = m["files"]?.let { it as? JsonArray }.orEmpty().map { it.jsonObject }.map { f ->
+                Media(f.str("name") ?: f.str("mime").orEmpty(), f.str("mime").orEmpty(), runCatching { Base64.getDecoder().decode(f.str("data")) }.getOrNull())
+            }
+            val made = m["content"]?.let { it as? JsonArray }.orEmpty().map { it.jsonObject }.filter { it.str("type") == "tool" }
+                .flatMap { it.obj("state")?.get("content")?.let { c -> c as? JsonArray }.orEmpty() }.map { it.jsonObject }
+                .filter { it.str("type") == "file" }
+                .map { f -> Media(f.str("name") ?: f.str("uri").orEmpty().substringAfterLast('/'), f.str("mime").orEmpty(), null) }
+            sent + made
+        }
+    }
+
     /** Round trip of a tiny authenticated request, in ms; null when the computer doesn't answer. */
     suspend fun ping(): Long? = runCatching {
         val t = System.nanoTime()
@@ -357,7 +408,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
             if (body != null) json(body.toString())
         }.text()
 
-    private suspend fun api(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): JsonElement =
+    internal suspend fun api(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): JsonElement =
         apiText(path, method, body, directory).let { if (it.isBlank()) JsonNull else ProtocolJson.parseToJsonElement(it) }
 
     /**
@@ -661,7 +712,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
 private fun basic(token: String) = "Basic " + Base64.getEncoder().encodeToString("opencode:$token".toByteArray())
 
 /** OpenCode 2.x wraps results as `{data: …}`. */
-private val JsonElement.data: JsonElement get() = (this as? JsonObject)?.get("data") ?: JsonNull
+internal val JsonElement.data: JsonElement get() = (this as? JsonObject)?.get("data") ?: JsonNull
 
 private fun HttpRequestBuilder.json(body: String) {
     contentType(ContentType.Application.Json)

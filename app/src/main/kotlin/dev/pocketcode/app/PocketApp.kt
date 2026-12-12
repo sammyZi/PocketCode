@@ -32,11 +32,13 @@ class PocketApp : Application() {
     @Volatile var visibleSession: String? = null
 
     private val wasBusy = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    @Volatile private var muted: Set<String> = emptySet()
 
     override fun onCreate() {
         super.onCreate()
         store = Store(this)
         createChannels()
+        scope.launch { store.marks("muted").collect { muted = it } }
         scope.launch {
             store.servers.collect { servers ->
                 clients.update { old ->
@@ -57,6 +59,7 @@ class PocketApp : Application() {
 
     private fun notify(c: BridgeClient, e: Event) {
         val sid = e.sessionId ?: return
+        if ("${c.server.id}/$sid" in muted) return
         val title = c.sessions.value.firstOrNull { it.id == sid }?.title?.ifBlank { null } ?: "Session"
         val (channel, head, body) = when (e.type) {
             EventType.APPROVAL_REQUESTED -> e.payload<ApprovalRequested>().let { Triple(CH_APPROVALS, "${it.title} · $title", it.detail) }
