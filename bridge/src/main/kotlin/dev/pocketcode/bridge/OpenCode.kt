@@ -11,6 +11,7 @@ import dev.pocketcode.protocol.MessageFinal
 import dev.pocketcode.protocol.ModelInfo
 import dev.pocketcode.protocol.ModelRef
 import dev.pocketcode.protocol.ProtocolJson
+import dev.pocketcode.protocol.Risk
 import dev.pocketcode.protocol.SessionInfo
 import dev.pocketcode.protocol.SessionStatus
 import dev.pocketcode.protocol.ToolCall
@@ -78,8 +79,12 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
     private val roles = ConcurrentHashMap<String, String>()
     private val finished = ConcurrentHashMap.newKeySet<String>()
 
-    /** Approval ids answered from a phone, so `permission.replied` can say where the decision came from. */
-    val answeredFromPhone: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Who answered an approval (phone or rule), so `permission.replied` can say where the decision came from. */
+    private val answeredBy = ConcurrentHashMap<String, String>()
+
+    /** What each open permission request was about, for allow rules. */
+    data class Ask(val sessionId: String?, val directory: String?, val kind: String, val patterns: List<String>, val always: List<String>, val risk: Risk)
+    val asks = ConcurrentHashMap<String, Ask>()
 
     suspend fun health(): Boolean = runCatching { http.get("global/health").status.isSuccess() }.getOrDefault(false)
 
@@ -129,11 +134,13 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
         http.post("session/$id/abort")
     }
 
-    suspend fun reply(approvalId: String, decision: String) {
-        answeredFromPhone += approvalId
+    suspend fun reply(approvalId: String, decision: String, source: String = "phone") {
+        answeredBy[approvalId] = source
         val res = http.post("permission/$approvalId/reply") { jsonBody(buildJsonObject { put("reply", decision) }) }
         check(res.status.isSuccess()) { "reply failed: ${res.status}" }
     }
+
+    suspend fun sessionDirectory(id: String): String? = json(http.get("session/$id")).jsonObject.str("directory")
 
     suspend fun models(): List<ModelInfo> {
         val providers = json(http.get("config/providers")).jsonObject["providers"]?.jsonArray ?: return emptyList()
@@ -176,9 +183,9 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                     backoff = 1_000L
                     incoming.collect { frame ->
                         val raw = frame.data ?: return@collect
-                        val payload = runCatching { ProtocolJson.parseToJsonElement(raw).jsonObject }.getOrNull()?.obj("payload")
-                            ?: return@collect
-                        map(payload).forEach { emit(it) }
+                        val frameJson = runCatching { ProtocolJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@collect
+                        val payload = frameJson.obj("payload") ?: return@collect
+                        map(payload, frameJson.str("directory")).forEach { emit(it) }
                     }
                 }
             }.onFailure { System.err.println("opencode stream: ${it.message}; retrying in ${backoff / 1000}s") }
@@ -188,7 +195,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
         }
     }
 
-    private fun map(e: JsonObject): List<Draft> {
+    private fun map(e: JsonObject, directory: String?): List<Draft> {
         val p = e.obj("properties") ?: return emptyList()
         val sid = p.str("sessionID")
         return when (e.str("type")) {
@@ -216,10 +223,11 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
             )
             "session.created" -> listOf(Draft(sid, EventType.SESSION_STARTED, p.obj("info")?.let { toData(sessionInfo(it)) } ?: JsonObject(emptyMap())))
             "session.deleted" -> listOf(Draft(sid, EventType.SESSION_ENDED, JsonObject(emptyMap())))
-            "permission.asked" -> listOf(permissionAsked(p))
+            "permission.asked" -> listOf(permissionAsked(p, directory))
             "permission.replied" -> {
                 val id = p.str("requestID") ?: return emptyList()
-                val source = if (answeredFromPhone.remove(id)) "phone" else "keyboard"
+                asks.remove(id)
+                val source = answeredBy.remove(id) ?: "keyboard"
                 listOf(Draft(sid, EventType.APPROVAL_RESOLVED, toData(ApprovalResolved(id, p.str("reply") ?: "", source))))
             }
             else -> emptyList()
@@ -275,9 +283,10 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
         }
     }
 
-    private fun permissionAsked(p: JsonObject): Draft {
+    private fun permissionAsked(p: JsonObject, directory: String? = null): Draft {
         val kind = p.str("permission") ?: p.str("type") ?: "unknown"
         val patterns = p["patterns"]?.jsonArray?.mapNotNull { it.primitiveOrNull() }.orEmpty()
+        val always = p["always"]?.jsonArray?.mapNotNull { it.primitiveOrNull() }.orEmpty()
         val detail = p.obj("metadata")?.str("command") ?: patterns.joinToString("\n").ifEmpty { p.obj("metadata")?.toString().orEmpty() }
         val title = when (kind) {
             "bash" -> "Run a command"
@@ -288,6 +297,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
             else -> "Allow $kind"
         }
         val req = ApprovalRequested(p.str("id") ?: "", kind, title, detail, classifyRisk(kind, detail), kind)
+        asks[req.approvalId] = Ask(p.str("sessionID"), directory, kind, patterns, always.ifEmpty { patterns }, req.risk)
         return Draft(p.str("sessionID"), EventType.APPROVAL_REQUESTED, toData(req))
     }
 

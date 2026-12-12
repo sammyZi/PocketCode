@@ -20,7 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** A paired bridge. The device token is only ever stored encrypted (FR-5.7). */
 @Serializable
-data class Server(val id: String, val name: String, val url: String, val tokenEnc: String)
+/** [pin]: SHA-256 of the bridge's TLS public key from the pairing QR; the only key this phone trusts for it. */
+data class Server(val id: String, val name: String, val url: String, val tokenEnc: String, val pin: String? = null)
 
 private val Context.dataStore by preferencesDataStore("pocketcode")
 private val SERVERS = stringPreferencesKey("servers")

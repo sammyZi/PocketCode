@@ -86,6 +86,7 @@ import kotlin.reflect.KClass
 @Serializable data class SessionsRoute(val serverId: String)
 @Serializable data class ChatRoute(val serverId: String, val sessionId: String)
 @Serializable data class DiffRoute(val serverId: String, val sessionId: String)
+@Serializable data class ApprovalsRoute(val serverId: String)
 
 /** Asks for biometric / screen-lock confirmation, then runs onOk. */
 fun interface Auth {
@@ -162,7 +163,7 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     }
                     composable<BridgesTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
                         Screen(this, tab = true) {
-                            ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) })
+                            ServersScreen(pair = p as? Pending.Pair, onPairHandled = { pending.value = null }, onOpen = { nav.navigate(SessionsRoute(it)) }, onApprovals = { nav.navigate(ApprovalsRoute(it)) })
                         }
                     }
                     composable<SettingsTab>(enterTransition = { fadeIn() + scaleIn(initialScale = 0.97f) }, exitTransition = { fadeOut() }) {
@@ -175,6 +176,9 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     composable<ChatRoute> {
                         val r = it.toRoute<ChatRoute>()
                         Screen(this) { ChatScreen(r.serverId, r.sessionId, onBack = nav::popBackStack, onDiff = { nav.navigate(DiffRoute(r.serverId, r.sessionId)) }) }
+                    }
+                    composable<ApprovalsRoute> {
+                        Screen(this) { ApprovalsScreen(it.toRoute<ApprovalsRoute>().serverId, onBack = nav::popBackStack) }
                     }
                     composable<DiffRoute> {
                         val r = it.toRoute<DiffRoute>()

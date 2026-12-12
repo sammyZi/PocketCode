@@ -43,3 +43,7 @@ fun classifyRisk(kind: String, detail: String): Risk {
         else -> if (isDestructive(detail)) Risk.DESTRUCTIVE else Risk.WRITE // unknown kinds never get one-tap
     }
 }
+
+/** Shell-style wildcard match where `*` is any run of characters; everything else is literal. */
+fun globMatches(pattern: String, text: String): Boolean =
+    Regex(pattern.split('*').joinToString(".*") { Regex.escape(it) }, RegexOption.DOT_MATCHES_ALL).matches(text)

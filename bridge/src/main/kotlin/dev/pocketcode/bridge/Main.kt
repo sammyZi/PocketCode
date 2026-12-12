@@ -1,6 +1,11 @@
 package dev.pocketcode.bridge
 
+import dev.pocketcode.protocol.AllowRule
+import dev.pocketcode.protocol.ApprovalRequested
 import dev.pocketcode.protocol.ApprovalRespond
+import dev.pocketcode.protocol.AuditEntry
+import dev.pocketcode.protocol.Decision
+import dev.pocketcode.protocol.Risk
 import dev.pocketcode.protocol.BridgeInfo
 import dev.pocketcode.protocol.Command
 import dev.pocketcode.protocol.CommandType
@@ -22,8 +27,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
-import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.sslConnector
+import io.ktor.server.netty.Netty
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.RoutingContext
@@ -50,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.awt.image.BufferedImage
 import java.io.File
 import java.io.FileDescriptor
@@ -98,19 +105,38 @@ fun main(args: Array<String>) {
         System.getenv("OPENCODE_SERVER_USERNAME") ?: "opencode",
     )
     val hub = Hub()
+    val audit = Audit(File(home, "audit.jsonl"))
+    val rules = Rules(File(home, "rules.json"))
     val scope = CoroutineScope(Dispatchers.Default)
-    scope.launch { oc.stream { hub.publish(it) } }
+    scope.launch {
+        oc.stream { d ->
+            audit.observe(d)
+            if (d.type == EventType.APPROVAL_REQUESTED && autoApprove(oc, rules, d)) return@stream
+            hub.publish(d)
+        }
+    }
 
-    val baseUrl = "http://$host:$port"
-    val link = pairing.link(baseUrl)
+    val keyStore = Tls.keyStore(File(home, "tls.jks"))
+    val pin = Tls.pin(keyStore.getCertificate(Tls.ALIAS))
+    val baseUrl = "https://$host:$port"
+    val link = pairing.link(baseUrl, pin)
     val png = File(home, "pair.png").also { writeQrPng(link, it) }
     println(Pairing.qr(link))
     println("PocketCode bridge $VERSION on $baseUrl  (workspace: $dir)")
+    println("TLS key pin: $pin  (the phone trusts only this key)")
     println("Scan the code with your phone camera, or paste this link into the app:\n  $link")
     println("QR image: ${png.path}   Pairing code expires in 10 minutes; restart the bridge for a new one.")
     if (host == "0.0.0.0") println("WARNING: listening on every interface. Prefer Tailscale or a LAN address.")
 
-    embeddedServer(CIO, port = port, host = host) {
+    embeddedServer(
+        Netty,
+        configure = {
+            sslConnector(keyStore, Tls.ALIAS, { Tls.PASSWORD.toCharArray() }, { Tls.PASSWORD.toCharArray() }) {
+                this.host = host
+                this.port = port
+            }
+        },
+    ) {
         install(WebSockets) {
             pingPeriod = 15.seconds
             timeout = 30.seconds
@@ -143,6 +169,9 @@ fun main(args: Array<String>) {
             delete("/sessions/{id}") { authed(pairing) { oc.delete(call.parameters["id"]!!); call.respondText("{}", ContentType.Application.Json) } }
             get("/sessions/{id}/history") { authed(pairing) { call.jsonList(oc.history(call.parameters["id"]!!).map { draftEvent(it) }) } }
             get("/models") { authed(pairing) { call.jsonList(oc.models()) } }
+            get("/audit") { authed(pairing) { call.jsonList<AuditEntry>(audit.recent(call.request.queryParameters["limit"]?.toIntOrNull() ?: 200)) } }
+            get("/rules") { authed(pairing) { call.jsonList<AllowRule>(rules.all) } }
+            post("/rules/remove") { authed(pairing) { rules.remove(call.body(AllowRule.serializer())); call.respondText("{}", ContentType.Application.Json) } }
 
             webSocket("/ws") {
                 if (!pairing.isAuthorized(call.bearer())) return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "unauthorized"))
@@ -168,7 +197,7 @@ fun main(args: Array<String>) {
                 try {
                     for (frame in incoming) {
                         val cmd = (frame as? Frame.Text)?.readText()?.let { runCatching { ProtocolJson.decodeFromString(Command.serializer(), it) }.getOrNull() } ?: continue
-                        runCatching { handle(oc, cmd) }.onFailure {
+                        runCatching { handle(oc, rules, cmd) }.onFailure {
                             push(Event(0, cmd.sessionId, type = EventType.ERROR, ts = now(), data = toData(ErrorData("command_failed", it.message ?: "Command failed", true))))
                         }
                     }
@@ -180,13 +209,31 @@ fun main(args: Array<String>) {
     }.start(wait = true)
 }
 
-private suspend fun handle(oc: OpenCode, cmd: Command) {
+private suspend fun handle(oc: OpenCode, rules: Rules, cmd: Command) {
     val sid = cmd.sessionId ?: error("sessionId missing")
     when (cmd.type) {
         CommandType.PROMPT -> cmd.payload<Prompt>().let { oc.prompt(sid, it.text, it.model) }
         CommandType.INTERRUPT -> oc.abort(sid)
-        CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { oc.reply(it.approvalId, it.decision) }
+        CommandType.APPROVAL_RESPOND -> {
+            val r = cmd.payload<ApprovalRespond>()
+            // "Always allow" from the phone becomes a rule for this project, beyond OpenCode's per-session memory.
+            if (r.decision == Decision.ALWAYS) {
+                oc.asks[r.approvalId]?.takeIf { it.risk != Risk.DESTRUCTIVE }?.let { a ->
+                    (a.directory ?: oc.sessionDirectory(a.sessionId ?: sid))?.let { rules.add(it, a.kind, a.always) }
+                }
+            }
+            oc.reply(r.approvalId, r.decision)
+        }
     }
+}
+
+/** Answers a request from an allow rule (never a destructive one). True when it was handled. */
+private suspend fun autoApprove(oc: OpenCode, rules: Rules, d: Draft): Boolean {
+    val id = ProtocolJson.decodeFromJsonElement<ApprovalRequested>(d.data).approvalId
+    val ask = oc.asks[id]?.takeIf { it.risk != Risk.DESTRUCTIVE } ?: return false
+    val dir = ask.directory ?: ask.sessionId?.let { runCatching { oc.sessionDirectory(it) }.getOrNull() } ?: return false
+    if (!rules.allows(dir, ask.kind, ask.patterns)) return false
+    return runCatching { oc.reply(id, Decision.ONCE, source = "rule") }.isSuccess
 }
 
 private fun now() = Instant.now().toString()

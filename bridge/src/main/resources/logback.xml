@@ -1,0 +1,7 @@
+<configuration>
+    <!-- Bridge output is the QR and a few status lines; library chatter (Netty TLS, Ktor) only from WARN up. -->
+    <appender name="out" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>%d{HH:mm:ss} %-5level %logger{20} - %msg%n</pattern></encoder>
+    </appender>
+    <root level="WARN"><appender-ref ref="out" /></root>
+</configuration>

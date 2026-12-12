@@ -149,3 +149,22 @@ inline fun <reified T> Event.payload(): T = ProtocolJson.decodeFromJsonElement(d
 inline fun <reified T> Command.payload(): T = ProtocolJson.decodeFromJsonElement(data)
 
 inline fun <reified T> toData(value: T): JsonObject = ProtocolJson.encodeToJsonElement(value).jsonObject
+
+/** One approval decision, as the bridge appends it to ~/.pocketcode/audit.jsonl (FR-4.4). */
+@Serializable
+data class AuditEntry(
+    val ts: String,
+    val sessionId: String?,
+    val approvalId: String,
+    val kind: String,
+    val title: String,
+    val detail: String,
+    val risk: Risk,
+    val decision: String,
+    /** phone, keyboard (answered on the computer) or rule (an allow rule answered it). */
+    val source: String,
+)
+
+/** "Always allow" for one project: requests of [kind] whose patterns all match [pattern] are approved (FR-4.5). */
+@Serializable
+data class AllowRule(val directory: String, val kind: String, val pattern: String, val addedAt: String)

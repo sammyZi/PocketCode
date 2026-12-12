@@ -62,8 +62,9 @@ class Pairing(private val file: File) {
         return state.devices.size < before
     }
 
-    fun link(baseUrl: String): String =
-        "pocketcode://pair?u=${URLEncoder.encode(baseUrl, Charsets.UTF_8)}&t=$pairToken"
+    /** The QR payload: bridge URL, one-time token, and the pin of the bridge's TLS key. */
+    fun link(baseUrl: String, pin: String): String =
+        "pocketcode://pair?u=${URLEncoder.encode(baseUrl, Charsets.UTF_8)}&t=$pairToken&p=$pin"
 
     private fun save() {
         file.parentFile.mkdirs()

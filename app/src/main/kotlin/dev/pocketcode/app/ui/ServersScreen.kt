@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pocketcode.app.BridgeClient
 import dev.pocketcode.app.ConnectionService
+import dev.pocketcode.app.parsePairLink
 import dev.pocketcode.app.Link
 import dev.pocketcode.app.Pending
 import dev.pocketcode.app.app
@@ -62,7 +63,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (String) -> Unit) {
+fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (String) -> Unit, onApprovals: (String) -> Unit) {
     val context = LocalContext.current
     val clients by context.app.clients.collectAsState()
     var pasting by remember { mutableStateOf(false) }
@@ -94,16 +95,16 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
                 EmptyBridges(Modifier.widthIn(max = Space.maxContent).padding(Space.l))
             } else {
                 LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom + 88.dp)) {
-                    items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, Modifier.animateItem()) }
+                    items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, onApprovals, Modifier.animateItem()) }
                 }
             }
         }
     }
 
     if (pasting) {
-        PasteLinkDialog(onDismiss = { pasting = false }, onLink = { url, token ->
+        PasteLinkDialog(onDismiss = { pasting = false }, onLink = { link ->
             pasting = false
-            pasted = Pending.Pair(url, token)
+            pasted = link
         })
     }
     (pair ?: pasted)?.let { p -> PairDialog(p, onDone = { onPairHandled(); pasted = null }) }
@@ -152,7 +153,7 @@ fun CodeChip(code: String) {
 }
 
 @Composable
-private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, modifier: Modifier) {
+private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, modifier: Modifier) {
     val link by c.link.collectAsState()
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -166,6 +167,10 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, modifier: Modif
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Approvals and rules") }, onClick = {
+                            menu = false
+                            onApprovals(c.server.id)
+                        })
                         DropdownMenuItem(text = { Text("Forget this bridge") }, onClick = {
                             menu = false
                             context.app.scope.launch { context.app.store.remove(c.server.id) }
@@ -195,7 +200,7 @@ fun Link.label(): String = when (this) {
 }
 
 @Composable
-private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (String, String) -> Unit) {
+private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (Pending.Pair) -> Unit) {
     var text by remember { mutableStateOf("") }
     val link = remember(text) { parsePairLink(text) }
     AlertDialog(
@@ -210,17 +215,9 @@ private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (String, String) -> U
                 supportingText = { Text("The bridge prints this link under the QR code.") },
             )
         },
-        confirmButton = { TextButton(enabled = link != null, onClick = { link?.let { onLink(it.url, it.token) } }) { Text("Continue") } },
+        confirmButton = { TextButton(enabled = link != null, onClick = { link?.let(onLink) }) { Text("Continue") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-/** `pocketcode://pair?u=<bridge url>&t=<one-time token>`, as the bridge prints it; anything else is null. */
-private fun parsePairLink(text: String?): Pending.Pair? {
-    val uri = runCatching { Uri.parse(text?.trim()) }.getOrNull()?.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
-    val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return null
-    val token = uri.getQueryParameter("t")?.takeIf { it.isNotBlank() } ?: return null
-    return Pending.Pair(url, token)
 }
 
 /**
@@ -259,7 +256,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    runCatching { BridgeClient.pair(p.url, p.token, Build.MODEL) }
+                    runCatching { BridgeClient.pair(p.url, p.token, p.pin, Build.MODEL) }
                         .onSuccess {
                             context.app.store.add(it)
                             ConnectionService.start(context)

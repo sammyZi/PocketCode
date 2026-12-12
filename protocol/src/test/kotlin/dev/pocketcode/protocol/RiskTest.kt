@@ -1,6 +1,8 @@
 package dev.pocketcode.protocol
 
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 
 class RiskTest {
@@ -27,5 +29,13 @@ class RiskTest {
         val e = Event(7, "s1", type = EventType.MESSAGE_DELTA, ts = "t", data = toData(MessageDelta("m", "p", "assistant", "hi")))
         val back = ProtocolJson.decodeFromString(Event.serializer(), ProtocolJson.encodeToString(Event.serializer(), e))
         assertEquals("hi", back.payload<MessageDelta>().text)
+    }
+
+    @Test fun globs() {
+        assertTrue(globMatches("echo *", "echo pocket-two"))
+        assertTrue(globMatches("src/*", "src/a/b.kt"))
+        assertTrue(globMatches("git status", "git status"))
+        assertFalse(globMatches("echo *", "rm -rf /"))
+        assertFalse(globMatches("a.b", "aXb")) // dots are literal
     }
 }

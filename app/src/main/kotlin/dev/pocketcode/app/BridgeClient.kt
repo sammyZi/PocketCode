@@ -1,6 +1,8 @@
 package dev.pocketcode.app
 
+import dev.pocketcode.protocol.AllowRule
 import dev.pocketcode.protocol.ApprovalRespond
+import dev.pocketcode.protocol.AuditEntry
 import dev.pocketcode.protocol.BridgeInfo
 import dev.pocketcode.protocol.Command
 import dev.pocketcode.protocol.CommandType
@@ -51,6 +53,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.Base64
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -67,9 +75,45 @@ val sharedHttp = HttpClient(OkHttp) {
     engine { config { connectTimeout(10, TimeUnit.SECONDS); readTimeout(30, TimeUnit.SECONDS) } }
 }
 
+/**
+ * A client that trusts exactly one key: the bridge's self-signed certificate whose public-key hash came in the
+ * pairing QR (§13). No CA is involved, so the host name is not checked; the pin already proves who answers.
+ */
+fun httpFor(pin: String?): HttpClient {
+    if (pin == null) return sharedHttp
+    val trust = PinnedTrust(pin)
+    val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+    return HttpClient(OkHttp) {
+        install(WebSockets) { pingInterval = 15.seconds }
+        engine {
+            config {
+                connectTimeout(10, TimeUnit.SECONDS)
+                readTimeout(30, TimeUnit.SECONDS)
+                sslSocketFactory(tls.socketFactory, trust)
+                hostnameVerifier { _, _ -> true }
+            }
+        }
+    }
+}
+
+private class PinnedTrust(private val pin: String) : X509TrustManager {
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        val leaf = chain.firstOrNull() ?: throw CertificateException("Bridge sent no certificate")
+        val got = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(leaf.publicKey.encoded))
+        if (!MessageDigest.isEqual(got.toByteArray(), pin.toByteArray())) {
+            throw CertificateException("This isn't the bridge you paired with (its key changed). Pair again if you reinstalled it.")
+        }
+    }
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw CertificateException("Not a server")
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
+
 /** One live link to one bridge: REST for session CRUD, a WebSocket for events and commands. */
 class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     private val token = Vault.decrypt(server.tokenEnc)
+    // ponytail: one OkHttp client per pinned bridge, never closed; idle connections time out on their own.
+    private val http = httpFor(server.pin)
 
     val link = MutableStateFlow<Link>(Link.Connecting)
     val sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
@@ -101,7 +145,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         while (scope.isActive) {
             link.value = Link.Connecting
             val reason = try {
-                sharedHttp.webSocket(urlString = server.url.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
+                http.webSocket(urlString = server.url.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
                     socket = this
                     send(Command(CommandType.RESUME, data = toData(Resume(lastId, epoch))))
                     while (true) {
@@ -167,13 +211,21 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
         post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }))).also { refreshQuietly() }
 
     suspend fun rename(id: String, title: String) {
-        check(sharedHttp.patch(server.url + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
+        check(http.patch(server.url + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
         refreshQuietly()
     }
 
     suspend fun delete(id: String) {
-        sharedHttp.delete(server.url + "/sessions/$id") { auth() }.ok()
+        http.delete(server.url + "/sessions/$id") { auth() }.ok()
         refreshQuietly()
+    }
+
+    suspend fun audit(): List<AuditEntry> = get("/audit?limit=200")
+
+    suspend fun rules(): List<AllowRule> = get("/rules")
+
+    suspend fun removeRule(rule: AllowRule) {
+        http.post(server.url + "/rules/remove") { auth(); json(ProtocolJson.encodeToString(AllowRule.serializer(), rule)) }.ok()
     }
 
     // ---- commands ----
@@ -199,17 +251,17 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope) {
     private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, "Bearer $token")
 
     private suspend inline fun <reified T> get(path: String): T =
-        ProtocolJson.decodeFromString(sharedHttp.get(server.url + path) { auth() }.text())
+        ProtocolJson.decodeFromString(http.get(server.url + path) { auth() }.text())
 
     private suspend inline fun <reified T> post(path: String, body: String): T =
-        ProtocolJson.decodeFromString(sharedHttp.post(server.url + path) { auth(); json(body) }.text())
+        ProtocolJson.decodeFromString(http.post(server.url + path) { auth(); json(body) }.text())
 
     companion object {
         /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */
-        suspend fun pair(url: String, pairToken: String, deviceName: String): Server {
-            val res = sharedHttp.post("${url.trimEnd('/')}/pair") { json(ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))) }
+        suspend fun pair(url: String, pairToken: String, pin: String?, deviceName: String): Server {
+            val res = httpFor(pin).post("${url.trimEnd('/')}/pair") { json(ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))) }
             val pr = ProtocolJson.decodeFromString<PairResponse>(res.text())
-            return Server(UUID.randomUUID().toString(), pr.bridgeName, url.trimEnd('/'), Vault.encrypt(pr.deviceToken))
+            return Server(UUID.randomUUID().toString(), pr.bridgeName, url.trimEnd('/'), Vault.encrypt(pr.deviceToken), pin)
         }
     }
 }

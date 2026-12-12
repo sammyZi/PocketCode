@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The bridge speaks plain HTTP on your LAN or Tailscale (Tailscale encrypts the link itself).
-     ponytail: cleartext allowed everywhere because bridge IPs are user-chosen; TLS with a pinned key from the QR is on the M2 list. -->
+<!-- Bridges speak TLS with a self-signed key pinned from the pairing QR (see httpFor in BridgeClient). No cleartext. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>
