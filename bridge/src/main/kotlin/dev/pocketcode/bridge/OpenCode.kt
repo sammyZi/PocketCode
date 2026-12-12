@@ -214,7 +214,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
             runCatching {
                 http.sse("global/event") {
                     backoff = 1_000L
-                    if (down) println("  OpenCode reconnected").also { down = false }
+                    if (down) event(Style.ok("●") + " OpenCode reconnected").also { down = false }
                     incoming.collect { frame ->
                         val raw = frame.data ?: return@collect
                         val frameJson = runCatching { ProtocolJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@collect
@@ -224,7 +224,7 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
                         map(payload, frameJson.str("directory")).forEach { emit(it) }
                     }
                 }
-            }.onFailure { if (!down) println("  OpenCode unreachable (${it.message}); retrying…").also { down = true } }
+            }.onFailure { if (!down) event(Style.bad("●") + " OpenCode unreachable " + Style.dim("(${it.message}), retrying…")).also { down = true } }
             emit(Draft(null, EventType.ERROR, toData(ErrorData("agent_offline", "Lost the OpenCode event stream, reconnecting", true))))
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(30_000)

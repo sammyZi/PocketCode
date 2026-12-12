@@ -68,3 +68,21 @@ fun openInBrowser(url: String) {
     }
     ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
 }
+
+/**
+ * Terminal styling in the app's Nord colours. Off when output isn't a terminal or NO_COLOR is set
+ * (no-color.org). Windows Terminal, PowerShell and cmd on Windows 10+ all understand these codes.
+ */
+object Style {
+    private val on = System.console() != null && System.getenv("NO_COLOR").isNullOrEmpty() && System.getenv("TERM") != "dumb"
+    private fun sgr(code: String, s: String) = if (on) "\u001B[${code}m$s\u001B[0m" else s
+    fun bold(s: String) = sgr("1", s)
+    fun dim(s: String) = sgr("2", s)
+    fun accent(s: String) = sgr("38;2;136;192;208", s) // Frost
+    fun code(s: String) = sgr("1;38;2;235;203;139", s) // Aurora yellow, bold: the one thing to read out
+    fun ok(s: String) = sgr("38;2;163;190;140", s) // Aurora green
+    fun bad(s: String) = sgr("38;2;191;97;106", s) // Aurora red
+}
+
+/** A line in the bridge's running log: `  14:02  ✓ Paired Pixel 8`. */
+fun event(message: String) = println("  ${Style.dim(java.time.LocalTime.now().withNano(0).toString().take(5))}  $message")

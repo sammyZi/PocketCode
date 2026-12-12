@@ -116,12 +116,12 @@ fun main(args: Array<String>) {
         System.getenv("OPENCODE_SERVER_USERNAME") ?: "opencode",
     )
     if (opts["opencode"] == null && runBlocking { !oc.health() }) {
-        print("  Starting OpenCode (the first start can take a minute)…\r")
+        print("  " + Style.dim("Starting OpenCode (the first start can take a minute)…") + "\r")
         val spawned = runCatching { SpawnedOpenCode.start(File(dir), File(home, "opencode.log")) }
-            .getOrElse { return println("  Couldn't start OpenCode: ${it.message}\n  Install it (npm i -g opencode-ai) or pass --opencode <url>.") }
+            .getOrElse { return println("  " + Style.bad("Couldn't start OpenCode: ${it.message}") + "\n  Install it with " + Style.bold("npm i -g opencode-ai") + ", or pass --opencode <url>.") }
         oc = OpenCode(spawned.url, spawned.password)
         val up = runBlocking { withTimeoutOrNull(120.seconds) { while (!oc.health()) delay(300); true } }
-        if (up == null) return println("  OpenCode didn't start within 2 minutes. See ${File(home, "opencode.log")}").also { spawned.stop() }
+        if (up == null) return println("  " + Style.bad("OpenCode didn't start within 2 minutes.") + " See ${File(home, "opencode.log")}").also { spawned.stop() }
     }
     val ocVersion = runBlocking { oc.version() }
     print("\r" + " ".repeat(70) + "\r")
@@ -142,14 +142,25 @@ fun main(args: Array<String>) {
     val baseUrl = "https://$host:$port"
     val link = pairing.link(baseUrl, pin)
     val png = File(home, "pair.svg").also { writeQrSvg(link, it) }
-    println()
-    println(Pairing.qr(link).lines().joinToString("\n") { "  $it" })
     if (host != "127.0.0.1") Discovery.announce(host, port, name, pin)
-    println("  PocketCode  ·  scan with the app, or pick \"$name\" in it and enter ${Pairing.spaced(pairing.code)}")
-    println("  $baseUrl  ·  $dir")
-    println("  OpenCode ${ocVersion ?: ""}  ·  key ${pin.take(8)}  ·  code valid 10 min  ·  Ctrl+C to stop")
-    if (host == "0.0.0.0") println("  Listening on every interface; prefer Tailscale or a LAN address.")
+    fun row(label: String, value: String) = println("  " + Style.dim(label.padEnd(10)) + value)
+    println()
+    println("  " + Style.accent(Style.bold("▍PocketCode")) + "  " + Style.dim("bridge $VERSION"))
+    println()
+    println(Pairing.qr(link).lines().filter { it.isNotEmpty() }.joinToString("\n") { "  $it" })
+    println()
+    println("  " + Style.bold("Pair a phone"))
+    println("  " + Style.accent("›") + " Scan the code above in the PocketCode app")
+    println("  " + Style.accent("›") + " Or tap " + Style.bold(name) + " under On this Wi-Fi and enter " + Style.code(Pairing.spaced(pairing.code)))
+    println()
+    row("Address", baseUrl)
+    row("Project", dir)
+    row("OpenCode", ocVersion?.let { Style.ok("● ") + it } ?: Style.bad("● unknown"))
+    row("Key", pin.take(8) + Style.dim("  the app shows this too; they must match"))
+    if (host == "0.0.0.0") println("\n  " + Style.bad("Listening on every interface.") + " Prefer Tailscale or a LAN address (--host).")
     if ("link" in opts) println("\n  $link\n  ${png.path}")
+    println()
+    println("  " + Style.dim("The code works for 10 minutes. Ctrl+C to stop."))
     println()
 
     embeddedServer(
@@ -172,7 +183,7 @@ fun main(args: Array<String>) {
                 if (token == null) {
                     call.respondText("Pairing code is wrong or expired", status = HttpStatusCode.Unauthorized)
                 } else {
-                    println("  Paired ${req.deviceName}  ·  code for another phone: ${Pairing.spaced(pairing.code)}")
+                    event(Style.ok("✓") + " Paired " + Style.bold(req.deviceName) + Style.dim("   next phone: ") + Style.code(Pairing.spaced(pairing.code)))
                     call.json(PairResponse.serializer(), PairResponse(token, name))
                 }
             }

@@ -53,7 +53,7 @@ class Pairing(private val file: File) {
         val byCode = digits.length == 6 && MessageDigest.isEqual(digits.toByteArray(), code.toByteArray())
         if (!qr && digits.length == 6 && !byCode && ++wrongCodes >= 5) {
             code = newCode(); wrongCodes = 0
-            println("  Too many wrong codes. New code: ${spaced(code)}")
+            event(Style.bad("✗") + " Too many wrong codes. New code: " + Style.code(spaced(code)))
         }
         if (!fresh || !(qr || byCode)) return null
         rotatePairToken() // one-time

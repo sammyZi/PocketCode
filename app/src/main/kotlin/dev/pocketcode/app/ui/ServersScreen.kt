@@ -8,6 +8,20 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
@@ -121,7 +135,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
                             headlineContent = { Text(n.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(n.url.removePrefix("https://"), fontFamily = Mono) },
                             trailingContent = { Text("Pair", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) },
-                            modifier = Modifier.animateItem().clickable { pasted = Pending.Pair(n.url, "", n.pin) },
+                            modifier = Modifier.animateItem().clickable { pasted = Pending.Pair(n.url, "", n.pin, n.name) },
                         )
                     }
                 }
@@ -272,54 +286,118 @@ private fun scanQr(context: Context, onPair: (Pending.Pair) -> Unit) {
 }
 
 /** Pairing always asks first: a link can come from anywhere, so the user sees which address they trust. */
+/**
+ * Pairing as a bottom sheet: which computer, the six-digit code from its terminal (for bridges found on the
+ * Wi-Fi; a scanned QR already carries a token), and the key fingerprint to compare with the terminal's.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Found on the network rather than scanned: no token yet, so ask for the code the terminal shows.
     val needsCode = p.token.isBlank()
     var code by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDone() },
-        title = { Text("Pair with this computer?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text("This phone will be able to run your coding agent on:")
-                CodeChip(p.url)
-                if (needsCode) {
-                    OutlinedTextField(
-                        code, { code = it.filter(Char::isDigit).take(6) },
-                        label = { Text("Code shown on the computer") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        textStyle = MaterialTheme.typography.titleLarge.copy(fontFamily = Mono),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    // Anyone on the Wi-Fi can announce a bridge; the key must match what the real terminal prints.
-                    p.pin?.let { Text("Check the computer shows key ${it.take(8)}", style = MaterialTheme.typography.bodySmall, fontFamily = Mono) }
+    val cs = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+
+    fun pair() {
+        if (busy || (needsCode && code.length != 6)) return
+        busy = true; error = null
+        scope.launch {
+            runCatching { BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
+                .onSuccess {
+                    context.app.store.add(it)
+                    ConnectionService.start(context)
+                    onDone()
                 }
-                Text("Only pair with a computer you control.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                .onFailure {
+                    error = if (needsCode) "That code didn't work. Check the terminal; it changes after 5 wrong tries." else "Couldn't pair: ${it.message}"
+                    code = ""
+                }
+            busy = false
+        }
+    }
+    if (needsCode) LaunchedEffect(Unit) { focus.requestFocus() }
+
+    ModalBottomSheet(onDismissRequest = { if (!busy) onDone() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Space.l).padding(bottom = Space.l).imePadding(),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).background(cs.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
+                }
+                Spacer(Modifier.width(Space.m))
+                Column(Modifier.weight(1f)) {
+                    Text(p.name ?: "Pair with this computer", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.url.removePrefix("https://"), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            if (needsCode) {
+                Text("Enter the code shown in its terminal", style = MaterialTheme.typography.bodyLarge)
+                CodeBoxes(code, { code = it; if (it.length == 6) pair() }, enabled = !busy, modifier = Modifier.focusRequester(focus))
+            } else {
+                Text("This phone will be able to run your coding agent on it.", style = MaterialTheme.typography.bodyLarge)
+            }
+
+            p.pin?.let { pin ->
+                Row(
+                    Modifier.fillMaxWidth().background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(horizontal = Space.m, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(Lucide.drawable.lucide_ic_shield_check), null, Modifier.size(20.dp), tint = cs.primary)
+                    Spacer(Modifier.width(Space.m))
+                    Column(Modifier.weight(1f)) {
+                        Text("Key  ${pin.take(8)}", fontFamily = Mono, style = MaterialTheme.typography.titleSmall)
+                        Text("Must match the Key line in the terminal", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                }
+            }
+
+            error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                OutlinedButton(onClick = onDone, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) { Text("Cancel") }
+                Button(onClick = ::pair, enabled = !busy && (!needsCode || code.length == 6), modifier = Modifier.weight(1f).height(52.dp)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.onPrimary) else Text("Pair")
+                }
+            }
+            Text("Only pair with a computer you control.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+/** Six digit boxes in two groups of three, like the terminal prints the code; one hidden text field behind them. */
+@Composable
+private fun CodeBoxes(code: String, onChange: (String) -> Unit, enabled: Boolean, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    BasicTextField(
+        code, { onChange(it.filter(Char::isDigit).take(6)) },
+        enabled = enabled,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        modifier = modifier.fillMaxWidth().semantics { contentDescription = "Six-digit pairing code" },
+        decorationBox = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                repeat(6) { i ->
+                    if (i == 3) Text("–", Modifier.padding(horizontal = Space.s), color = cs.outline, style = MaterialTheme.typography.titleLarge)
+                    val current = i == code.length && enabled
+                    Box(
+                        Modifier.padding(horizontal = 3.dp).weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth().height(60.dp)
+                            .border(if (current) 2.dp else 1.dp, if (current) cs.primary else cs.outlineVariant, RoundedCornerShape(14.dp))
+                            .background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(code.getOrNull(i)?.toString() ?: "", fontFamily = Mono, style = MaterialTheme.typography.headlineSmall)
+                    }
+                }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !busy && (!needsCode || code.length == 6), onClick = {
-                busy = true
-                scope.launch {
-                    runCatching { BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
-                        .onSuccess {
-                            context.app.store.add(it)
-                            ConnectionService.start(context)
-                            onDone()
-                        }
-                        .onFailure { error = "Couldn't pair: ${it.message}" }
-                    busy = false
-                }
-            }) { Text(if (busy) "Pairing…" else "Pair") }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text("Cancel") } },
     )
 }
 

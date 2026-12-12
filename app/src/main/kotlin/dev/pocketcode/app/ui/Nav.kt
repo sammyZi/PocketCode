@@ -115,8 +115,9 @@ private val tabs = listOf(
 private val slideSpring = spring<IntOffset>(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold)
 private val forwardIn: EnterTransition = slideInHorizontally(slideSpring) { it / 3 } + fadeIn()
 private val forwardOut: ExitTransition = slideOutHorizontally(slideSpring) { -it / 6 } + fadeOut()
-private val backIn: EnterTransition = slideInHorizontally(slideSpring) { -it / 6 } + fadeIn()
-private val backOut: ExitTransition = slideOutHorizontally(slideSpring) { it / 3 } + fadeOut()
+// Going back is a plain, quick crossfade: no slide, nothing to follow with the eye.
+private val backIn: EnterTransition = fadeIn(tween(180))
+private val backOut: ExitTransition = fadeOut(tween(140))
 
 // Bottom tabs use Material's fade-through: the old tab fades out quickly, then the new one fades in. Switching tabs
 // pops the old one (popUpTo), so its pop transitions must be the same plain fade, not the back-swipe slide.
@@ -264,7 +265,7 @@ private fun FloatingNavBar(current: Tab?, onSelect: (Tab) -> Unit) {
         Row(
             Modifier
                 .clip(CircleShape)
-                .glass(alpha = 0.78f)
+                .glass(alpha = 0.9f)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),

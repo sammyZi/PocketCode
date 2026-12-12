@@ -41,10 +41,11 @@ val LocalHaze = compositionLocalOf<HazeState?> { null }
 
 /** Frosted glass: blurs whatever scrolls underneath, then lays a translucent tonal surface on top. */
 @Composable
-fun Modifier.glass(alpha: Float = 0.72f): Modifier {
+fun Modifier.glass(alpha: Float = 0.88f): Modifier {
     val tone = MaterialTheme.colorScheme.surfaceContainer
     val haze = LocalHaze.current ?: return background(tone)
-    return hazeBlur(HazeInput.Sources(haze), HazeBlurStyle { blurRadius(28.dp); noiseFactor(0.06f) }).background(tone.copy(alpha = alpha))
+    // A heavy blur under a dense tint: what scrolls beneath reads as a soft colour wash, never as text.
+    return hazeBlur(HazeInput.Sources(haze), HazeBlurStyle { blurRadius(48.dp); noiseFactor(0.05f) }).background(tone.copy(alpha = alpha))
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)

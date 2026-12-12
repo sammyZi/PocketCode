@@ -63,11 +63,10 @@ if ($Uninstall) {
     return
 }
 
-if (-not (Test-Path (Join-Path $image 'pocketcode.exe'))) {
-    Write-Host '  Building the bridge (first time only, takes a minute)...'
-    & (Join-Path $repo 'gradlew.bat') -p $repo ':bridge:jpackage' --quiet
-    if ($LASTEXITCODE -ne 0) { throw 'The build failed. It needs JDK 17 or newer (JAVA_HOME).' }
-}
+# Always build, so running this again installs the latest code (Gradle skips the work when nothing changed).
+Write-Host '  Building the bridge (the first build takes a few minutes)...'
+& (Join-Path $repo 'gradlew.bat') -p $repo ':bridge:jpackage' --quiet
+if ($LASTEXITCODE -ne 0) { throw 'The build failed. It needs JDK 17 or newer (JAVA_HOME).' }
 
 if (Get-Process pocketcode -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, 'OrdinalIgnoreCase') }) {
     throw 'pocketcode is running from the install folder. Stop it (Ctrl+C) and run this again.'

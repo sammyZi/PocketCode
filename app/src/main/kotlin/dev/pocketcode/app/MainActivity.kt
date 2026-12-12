@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 /** A notification tap or pairing link the UI still has to act on. */
 sealed interface Pending {
     /** From the bridge QR: its https URL, a one-time token, and the pin of its TLS key. */
-    data class Pair(val url: String, val token: String, val pin: String?) : Pending
+    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null) : Pending
     data class Open(val serverId: String, val sessionId: String) : Pending
 }
 
