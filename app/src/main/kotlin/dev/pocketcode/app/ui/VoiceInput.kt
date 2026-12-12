@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.telephony.TelephonyManager
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -83,18 +84,29 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
 
     DisposableEffect(sr) {
         var live = true
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        // The speaker's accent: the phone's language in the SIM's country (en-IN for an Indian SIM on an en-US phone).
+        val country = context.getSystemService(TelephonyManager::class.java)?.simCountryIso?.uppercase().orEmpty()
+        var language = if (country.length == 2) Locale(Locale.getDefault().language, country).toLanguageTag() else Locale.getDefault().toLanguageTag()
+        // Android 13+: one continuous session that hands back a segment at each pause. Restarting after every
+        // pause instead replays the "mic on" sound and drops whatever is said while it restarts.
+        val segmented = Build.VERSION.SDK_INT >= 33
+        fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
             .apply {
-                // Punctuation and capitals, tuned for accuracy over speed, where the recogniser supports it.
-                if (Build.VERSION.SDK_INT >= 33) putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                if (segmented) {
+                    putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15 * 60_000L) // until you stop it
+                    // Punctuation and capitals, tuned for accuracy over speed.
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                } else {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
+                }
             }
-        fun restart(after: Long = 0) = scope.launch { delay(after); if (live && finishing == null) sr.startListening(intent) }
+        fun restart(after: Long = 0) = scope.launch { delay(after); if (live && finishing == null) sr.startListening(intent()) }
         fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { error = null }
@@ -106,13 +118,24 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             override fun onResults(results: Bundle?) {
                 said = join(said, best(results).ifBlank { partial })
                 partial = ""
-                if (finishing != null) deliver(said) else restart() // a pause ends a phrase, not the note
+                if (finishing != null) deliver(said) else restart() // before Android 13: a pause ends a phrase, not the note
+            }
+            override fun onSegmentResults(segmentResults: Bundle) {
+                said = join(said, best(segmentResults).ifBlank { partial })
+                partial = ""
+            }
+            override fun onEndOfSegmentedSession() {
+                if (finishing != null) deliver(join(said, partial)) else restart()
             }
             override fun onError(code: Int) {
                 when (code) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         if (finishing != null) deliver(join(said, partial)) else restart()
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> restart(300)
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                        // No model for the regional accent on this phone: fall back to the phone's own language once.
+                        if (language != Locale.getDefault().toLanguageTag()) { language = Locale.getDefault().toLanguageTag(); restart(200) }
+                        else error = "Speech recognition isn't available for ${Locale.getDefault().displayLanguage}"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> error = "Microphone access is off for PocketCode"
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
                         error = "The phone's speech service isn't reachable"
@@ -121,7 +144,7 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        sr.startListening(intent)
+        sr.startListening(intent())
         onDispose { live = false; sr.destroy() }
     }
 

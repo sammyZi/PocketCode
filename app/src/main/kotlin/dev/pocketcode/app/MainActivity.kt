@@ -49,13 +49,31 @@ class MainActivity : FragmentActivity() {
         handle(intent)
         if (!hasLocalNetwork()) lifecycleScope.launch { if (app.store.servers.first().isNotEmpty()) askLan.launch(LOCAL_NETWORK) }
         val auth = Auth { reason, onOk -> authenticate(reason, onOk) }
-        window.setBackgroundDrawableResource(R.color.splash_background) // the splash logo shouldn't show through fades (Android 8–11)
+        holdSplash(cold = savedInstanceState == null)
         setContent {
             val prefs by app.store.prefs.collectAsState(initial = Prefs())
             PocketTheme(prefs.theme, prefs.dynamicColor) {
                 CompositionLocalProvider(LocalAuth provides auth) { AppNav(pending) }
             }
         }
+    }
+
+    /**
+     * Keeps the splash up for a second on a cold start by holding back the first frame (the system splash on Android 12+,
+     * the splash window background before that), then swaps the background to a plain colour so the logo can't show
+     * through later fades.
+     */
+    private fun holdSplash(cold: Boolean) {
+        val until = android.os.SystemClock.uptimeMillis() + if (cold) 1_000 else 0
+        val content = findViewById<android.view.View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (android.os.SystemClock.uptimeMillis() < until) return false
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                window.setBackgroundDrawableResource(R.color.splash_background)
+                return true
+            }
+        })
     }
 
     override fun onNewIntent(intent: Intent) {

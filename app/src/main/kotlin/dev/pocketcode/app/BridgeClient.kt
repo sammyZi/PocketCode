@@ -13,6 +13,7 @@ import dev.pocketcode.protocol.EventType
 import dev.pocketcode.protocol.Heartbeat
 import dev.pocketcode.protocol.ModelInfo
 import dev.pocketcode.protocol.ModelRef
+import dev.pocketcode.protocol.Usage
 import dev.pocketcode.protocol.PairRequest
 import dev.pocketcode.protocol.PairResponse
 import dev.pocketcode.protocol.Prompt
@@ -154,6 +155,17 @@ private class PinnedTrust(private val pin: String) : X509TrustManager {
 @kotlinx.serialization.Serializable
 private data class Cached(val info: BridgeInfo? = null, val sessions: List<SessionInfo> = emptyList())
 
+/** A chat as last fetched, with the session's updated time then: if the computer's is the same, nothing changed. */
+@kotlinx.serialization.Serializable
+private data class SavedChat(
+    val updatedAt: Long,
+    val items: List<Item>,
+    val usage: Usage? = null,
+    val todos: List<Todo> = emptyList(),
+    val agent: String? = null,
+    val model: ModelRef? = null,
+)
+
 class BridgeClient(val server: Server, private val scope: CoroutineScope, private val cache: java.io.File? = null) {
     private val token = Vault.decrypt(server.tokenEnc)
     private val direct = server.direct
@@ -178,16 +190,21 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         }
     }
 
-    private fun saveCache() {
-        val f = cache ?: return
-        runCatching {
-            f.parentFile?.mkdirs()
-            // Write then rename, so a crash mid-write never leaves half a file to load next launch.
-            val tmp = java.io.File(f.path + ".tmp")
-            tmp.writeText(ProtocolJson.encodeToString(Cached.serializer(), Cached(info, sessions.value)))
-            tmp.renameTo(f) || run { f.delete(); tmp.renameTo(f) }
-        }
+    private fun saveCache() { cache?.let { write(it, ProtocolJson.encodeToString(Cached.serializer(), Cached(info, sessions.value))) } }
+
+    /** Write then rename, so a crash mid-write never leaves half a file to load next launch. */
+    private fun write(f: java.io.File, text: String) = runCatching {
+        f.parentFile?.mkdirs()
+        val tmp = java.io.File(f.path + ".tmp")
+        tmp.writeText(text)
+        tmp.renameTo(f) || run { f.delete(); tmp.renameTo(f) }
     }
+
+    // ponytail: one file per opened chat, never evicted; prune by age if phones fill up.
+    private fun chatFile(sessionId: String) = cache?.let { java.io.File(it.parentFile, "chats-${server.id}/$sessionId.json") }
+
+    /** Session id -> its updated time when this phone last fetched the chat. */
+    private val fetchedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private var socket: DefaultClientWebSocketSession? = null
     private var job: Job? = null
@@ -348,21 +365,54 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     private suspend fun refreshQuietly() = runCatching { refresh() }
 
+    /**
+     * Shows the chat saved on the phone at once, then fetches it only if the session changed on the computer since
+     * (its updated time differs). Live events keep an open chat current in between.
+     */
     suspend fun open(sessionId: String) {
         opened += sessionId
-        if (direct) return open2(sessionId)
-        val history = get<List<Event>>("/sessions/$sessionId/history")
-        val fresh = history.fold(ChatState()) { s, e -> s.reduce(e) }
-        // Keep live-only state (busy flag) that history can't know.
-        chats.update { it + (sessionId to fresh.copy(busy = it[sessionId]?.busy ?: false)) }
-        if (models.value.isEmpty()) runCatching { models.value = get("/models") }
-        // Questions and todos aren't part of the bridge's history, so ask OpenCode for the current ones.
-        val dir = dirOf(sessionId)
-        runCatching {
-            val qs = ProtocolJson.decodeFromJsonElement(ListSerializer(Question.serializer()), oc("question", directory = dir)).filter { it.sessionID == sessionId }
-            val todos = ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), oc("session/$sessionId/todo", directory = dir))
-            chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).copy(questions = qs, todos = todos)) }
+        val saved = if (chats.value[sessionId] == null) chatFile(sessionId)?.takeIf { it.exists() }?.let { f ->
+            runCatching { ProtocolJson.decodeFromString(SavedChat.serializer(), f.readText()) }.getOrNull()
+        } else null
+        saved?.let { c ->
+            chats.update { if (sessionId in it) it else it + (sessionId to ChatState(items = c.items, usage = c.usage, todos = c.todos)) }
+            c.agent?.let { a -> agentChoice.update { if (sessionId in it) it else it + (sessionId to a) } }
+            c.model?.let { m -> modelChoice.update { if (sessionId in it) it else it + (sessionId to m) } }
         }
+        val seen = fetchedAt[sessionId] ?: saved?.updatedAt
+        val now = sessions.value.firstOrNull { it.id == sessionId }?.updatedAt
+        if (seen != null && now != null && now > 0 && seen == now) return extras(dirOf(sessionId))
+        val stamp = if (direct) open2(sessionId) else { open1(sessionId); now ?: 0 }
+        fetchedAt[sessionId] = stamp
+        chatFile(sessionId)?.let { f ->
+            val c = chats.value[sessionId] ?: return@let
+            write(f, ProtocolJson.encodeToString(SavedChat.serializer(),
+                SavedChat(stamp, c.items.filterNot { it is TextItem && it.local }, c.usage, c.todos, agentChoice.value[sessionId], modelChoice.value[sessionId])))
+        }
+    }
+
+    /** Models, commands and agents for the pickers, once per connection. */
+    private suspend fun extras(dir: String?) {
+        if (direct) {
+            if (models.value.isEmpty()) runCatching {
+                models.value = api("model", directory = dir).data.jsonArray.map { it.jsonObject }
+                    .map {
+                        // Free: every price tier is $0 in and out (OpenCode lists none for models it can't price).
+                        val tiers = (it["cost"] as? JsonArray).orEmpty().map { t -> t.jsonObject }
+                        val free = (tiers.isNotEmpty() && tiers.all { t -> (t.num("input") ?: 1.0) == 0.0 && (t.num("output") ?: 1.0) == 0.0 }) ||
+                            it.str("id").orEmpty().endsWith(":free")
+                        ModelInfo(it.str("providerID").orEmpty(), it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty(), free)
+                    }
+            }
+            if (commands.value.isEmpty()) runCatching {
+                commands.value = api("command", directory = dir).data.jsonArray.map { it.jsonObject }.map { OcCommand(it.str("name").orEmpty(), it.str("description")) }
+                agents.value = api("agent", directory = dir).data.jsonArray.map { it.jsonObject }
+                    .filter { it.str("mode") != "subagent" && it.str("hidden") != "true" }
+                    .map { OcAgent(it.str("id").orEmpty(), it.str("description"), it.str("mode")) }
+            }
+            return
+        }
+        if (models.value.isEmpty()) runCatching { models.value = get("/models") }
         if (commands.value.isEmpty()) runCatching {
             commands.value = ProtocolJson.decodeFromJsonElement(ListSerializer(OcCommand.serializer()), oc("command", directory = dir))
             agents.value = ProtocolJson.decodeFromJsonElement(ListSerializer(OcAgent.serializer()), oc("agent", directory = dir))
@@ -370,7 +420,23 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         }
     }
 
-    private suspend fun open2(sessionId: String) {
+    private suspend fun open1(sessionId: String) {
+        val history = get<List<Event>>("/sessions/$sessionId/history")
+        val fresh = history.fold(ChatState()) { s, e -> s.reduce(e) }
+        // Keep live-only state (busy flag) that history can't know.
+        chats.update { it + (sessionId to fresh.copy(busy = it[sessionId]?.busy ?: false)) }
+        // Questions and todos aren't part of the bridge's history, so ask OpenCode for the current ones.
+        val dir = dirOf(sessionId)
+        runCatching {
+            val qs = ProtocolJson.decodeFromJsonElement(ListSerializer(Question.serializer()), oc("question", directory = dir)).filter { it.sessionID == sessionId }
+            val todos = ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), oc("session/$sessionId/todo", directory = dir))
+            chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).copy(questions = qs, todos = todos)) }
+        }
+        extras(dir)
+    }
+
+    /** Fetches a chat from OpenCode 2.x; returns the session's updated time. */
+    private suspend fun open2(sessionId: String): Long {
         val s = api("session/$sessionId").data.jsonObject
         // An undo hides the reverted messages until the next prompt makes it final, like the TUI.
         val revert = s.obj("revert")?.str("messageID")
@@ -390,17 +456,8 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             synced[sessionId] = synced[sessionId]?.first to ref
             modelChoice.update { if (sessionId in it) it else it + (sessionId to ref) }
         }
-        val dir = dirOf(sessionId)
-        if (models.value.isEmpty()) runCatching {
-            models.value = api("model", directory = dir).data.jsonArray.map { it.jsonObject }
-                .map { ModelInfo(it.str("providerID").orEmpty(), it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty()) }
-        }
-        if (commands.value.isEmpty()) runCatching {
-            commands.value = api("command", directory = dir).data.jsonArray.map { it.jsonObject }.map { OcCommand(it.str("name").orEmpty(), it.str("description")) }
-            agents.value = api("agent", directory = dir).data.jsonArray.map { it.jsonObject }
-                .filter { it.str("mode") != "subagent" && it.str("hidden") != "true" }
-                .map { OcAgent(it.str("id").orEmpty(), it.str("description"), it.str("mode")) }
-        }
+        extras(dirOf(sessionId))
+        return t?.num("updated")?.toLong() ?: 0
     }
 
     /** The agent and model OpenCode 2.x has for each session, so a prompt only switches them when the choice changed. */

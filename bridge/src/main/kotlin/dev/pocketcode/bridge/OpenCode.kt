@@ -187,7 +187,10 @@ class OpenCode(private val baseUrl: String, password: String?, username: String 
             val pid = p.jsonObject.str("id") ?: return@flatMap emptyList()
             p.jsonObject.obj("models").orEmpty().values.map { m ->
                 val mo = m.jsonObject
-                ModelInfo(pid, mo.str("id") ?: "", mo.str("name") ?: mo.str("id") ?: "")
+                val cost = mo.obj("cost")
+                fun price(k: String) = (cost?.get(k) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() // exact: num() rounds to whole dollars
+                val free = (price("input") == 0.0 && price("output") == 0.0) || mo.str("id").orEmpty().endsWith(":free")
+                ModelInfo(pid, mo.str("id") ?: "", mo.str("name") ?: mo.str("id") ?: "", free)
             }
         }
     }

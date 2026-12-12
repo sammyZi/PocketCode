@@ -42,7 +42,7 @@ class PocketApp : Application() {
         scope.launch {
             store.servers.collect { servers ->
                 clients.update { old ->
-                    old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop(); cacheFor(it.server.id).delete() }
+                    old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop(); cacheFor(it.server.id).delete(); java.io.File(filesDir, "cache/chats-${it.server.id}").deleteRecursively() }
                     servers.associate { s ->
                         s.id to (old[s.id] ?: BridgeClient(s, scope, cacheFor(s.id)).also { c ->
                             c.start()

@@ -1,5 +1,9 @@
 package dev.pocketcode.app.ui
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.animateContentSize
@@ -344,8 +348,9 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
         }
         return
     }
-    // While the agent is thinking, its live reasoning folds into the activity line: one "Thinking" row, not two.
-    val thinking = (items.firstOrNull() as? TextItem)?.takeIf { chat.busy && it.reasoning }
+    val rows = remember(chat.items) { group(chat.items).asReversed() }
+    // The newest run of thinking and tools is the live one while the agent works: its header is the activity line.
+    val liveGroup = (rows.firstOrNull() as? Steps)?.takeIf { chat.busy }
     val scope = rememberCoroutineScope()
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
     Box(modifier) {
@@ -357,8 +362,12 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
             verticalArrangement = Arrangement.spacedBy(Space.s),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
         ) {
-            if (chat.busy) item(key = "activity") { ActivityLine(items.firstOrNull(), thinking?.text, Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
-            items(if (thinking != null) items.drop(1) else items, key = { it.key }, contentType = { it::class }) { Box(Modifier.animateItem(placementSpec = null)) { ItemView(it, onHold) } }
+            if (chat.busy && liveGroup == null) item(key = "activity") { ActivityLine(items.firstOrNull(), Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
+            items(rows, key = { (it as? Steps)?.key ?: (it as Item).key }, contentType = { it::class }) { row ->
+                Box(Modifier.animateItem(placementSpec = null)) {
+                    if (row is Steps) StepsView(row, live = row === liveGroup, Modifier.padding(horizontal = Space.m)) else ItemView(row as Item, onHold)
+                }
+            }
         }
         // Scrolled up into the history: one tap back to the newest message.
         AnimatedVisibility(
@@ -377,24 +386,89 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
 
 /** What the agent is doing right now, Claude Code style: a turning star, a verb and the seconds so far. */
 @Composable
-private fun ActivityLine(latest: Item?, reasoning: String?, modifier: Modifier) {
-    var open by remember { mutableStateOf(false) }
+private fun ActivityLine(latest: Item?, modifier: Modifier, trailing: @Composable () -> Unit = {}) {
     val glyphs = "·✢✳✶✻✽✻✶✳✢"
     var tick by remember { mutableStateOf(0) }
     val start = remember { System.currentTimeMillis() }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(120); tick++ } }
     val secs = (System.currentTimeMillis() - start) / 1000
     val cs = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().then(if (reasoning != null) Modifier.clickable { open = !open } else Modifier).animateContentSize()) {
-        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
-            Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
-            if (reasoning != null) Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), "Show thinking",
-                Modifier.padding(start = 4.dp).size(16.dp), tint = cs.onSurfaceVariant)
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
+        Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
+        trailing()
+    }
+}
+
+/** A run of thinking and tool calls between two things the user reads (their prompt, the agent's answer). */
+internal data class Steps(val key: String, val items: List<Item>)
+
+/** Folds each run of reasoning and tools into one [Steps], Claude Desktop style; prompts, answers and notices stay as they are. */
+internal fun group(items: List<Item>): List<Any> {
+    val out = mutableListOf<Any>()
+    var run = mutableListOf<Item>()
+    fun flush() { if (run.isNotEmpty()) { out += Steps("steps-" + run.first().key, run); run = mutableListOf() } }
+    for (i in items) {
+        if (i is ToolItem || (i is TextItem && i.reasoning)) run += i else { flush(); out += i }
+    }
+    flush()
+    return out
+}
+
+/** The short version of what it thought: the reasoning's own heading or first sentence. */
+private fun gist(steps: Steps): String? {
+    val thought = steps.items.filterIsInstance<TextItem>().lastOrNull { it.text.isNotBlank() }?.text ?: return null
+    val line = thought.lineSequence().map { it.trim().trim('*', '#', ' ', '_') }.firstOrNull { it.isNotBlank() } ?: return null
+    return line.substringBefore(". ").take(90)
+}
+
+/**
+ * One collapsible section per run of thinking and tools. Live: the turning-star activity line. Done: the gist of the
+ * thinking and how many tools ran; opening it shows each thought and tool on a thin timeline.
+ */
+@Composable
+private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
+    var open by rememberSaveable(steps.key) { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    val tools = steps.items.count { it is ToolItem }
+    val failed = steps.items.any { it is ToolItem && it.call.status == ToolStatus.FAILED }
+    val chevron = @Composable {
+        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Hide steps" else "Show steps",
+            Modifier.padding(start = 4.dp).size(16.dp), tint = cs.onSurfaceVariant)
+    }
+    Column(modifier.fillMaxWidth().animateContentSize()) {
+        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }) {
+            if (live) ActivityLine(steps.items.last(), Modifier, chevron)
+            else Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(if (failed) Lucide.drawable.lucide_ic_circle_alert else Lucide.drawable.lucide_ic_sparkles), null,
+                    Modifier.padding(end = 8.dp).size(14.dp), tint = if (failed) cs.error else cs.tertiary)
+                Text(
+                    gist(steps) ?: "Worked",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (tools > 0) Text("  · $tools ${if (tools == 1) "tool" else "tools"}", style = MaterialTheme.typography.bodySmall, color = cs.outline, maxLines = 1)
+                chevron()
+            }
         }
-        if (open && reasoning != null) Text(reasoning, Modifier.padding(start = 22.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        if (open) {
+            val rail = cs.outlineVariant
+            Column(
+                Modifier.padding(start = 6.dp, top = 4.dp, bottom = 4.dp).drawBehind { drawLine(rail, Offset(0f, 0f), Offset(0f, size.height), 1.5.dp.toPx()) }
+                    .padding(start = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                steps.items.forEach { i ->
+                    when (i) {
+                        is ToolItem -> ToolRow(i.call, Modifier)
+                        is TextItem -> if (i.text.isNotBlank()) Text(i.text.trim(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        else -> {}
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -651,9 +725,17 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, onDismiss: () -
     val models by client.models.collectAsState()
     var query by remember { mutableStateOf("") }
     val shown = models.filter { query.isBlank() || it.name.contains(query, true) || it.providerId.contains(query, true) || it.modelId.contains(query, true) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        OutlinedTextField(query, { query = it }, placeholder = { Text("Search models") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m))
-        LazyColumn(Modifier.heightIn(max = 520.dp)) {
+    // Opens at full height, and the list ends above the keyboard, so searching never hides the results.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        OutlinedTextField(
+            query, { query = it }, placeholder = { Text("Search models") }, singleLine = true,
+            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_search), null, Modifier.size(18.dp)) },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m),
+        )
+        LazyColumn(Modifier.fillMaxHeight().imePadding()) {
             item {
                 ListItem(
                     headlineContent = { Text("Default model") },
@@ -664,7 +746,15 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, onDismiss: () -
             }
             items(shown, key = { it.providerId + "/" + it.modelId }) { m ->
                 ListItem(
-                    headlineContent = { Text(m.name) },
+                    headlineContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(m.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (m.free) Text(
+                                "Free", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    },
                     supportingContent = { Text("${m.providerId}/${m.modelId}", fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
                     modifier = Modifier.clickable { onPick(ModelRef(m.providerId, m.modelId)) },
                     trailingContent = {

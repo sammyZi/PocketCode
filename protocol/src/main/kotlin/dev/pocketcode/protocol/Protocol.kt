@@ -141,7 +141,8 @@ data class SessionInfo(val id: String, val title: String, val directory: String,
 
 @Serializable data class ModelRef(val providerId: String, val modelId: String)
 
-@Serializable data class ModelInfo(val providerId: String, val modelId: String, val name: String)
+/** [free]: the provider charges nothing for it ($0 in and out). */
+@Serializable data class ModelInfo(val providerId: String, val modelId: String, val name: String, val free: Boolean = false)
 
 @Serializable data class PairRequest(val pairToken: String, val deviceName: String)
 

@@ -19,10 +19,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-sealed interface Item { val key: String }
-data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false, val messageId: String = "") : Item
-data class ToolItem(override val key: String, val call: ToolCall) : Item
-data class NoticeItem(override val key: String, val text: String) : Item
+@kotlinx.serialization.Serializable sealed interface Item { val key: String }
+@kotlinx.serialization.Serializable data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false, val messageId: String = "") : Item
+@kotlinx.serialization.Serializable data class ToolItem(override val key: String, val call: ToolCall) : Item
+@kotlinx.serialization.Serializable data class NoticeItem(override val key: String, val text: String) : Item
 
 /** Everything one chat screen shows, rebuilt from unified events by [reduce]. */
 data class ChatState(
