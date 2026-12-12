@@ -56,6 +56,7 @@ dependencies {
     implementation(libs.markdown.m3)
     implementation(libs.haze)
     implementation(libs.lucide)
+    implementation(libs.code.scanner)
     implementation(libs.haze.blur)
     testImplementation(libs.junit)
 }

@@ -26,15 +26,11 @@ private val Context.dataStore by preferencesDataStore("pocketcode")
 private val SERVERS = stringPreferencesKey("servers")
 private val THEME = stringPreferencesKey("theme")
 private val DYNAMIC = booleanPreferencesKey("dynamic")
-private val PALETTE = stringPreferencesKey("palette")
 private val ONBOARDED = booleanPreferencesKey("onboarded")
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-/** Colour palettes: our own, plus three popular editor themes (official hex values). */
-enum class Palette(val label: String) { POCKET("PocketCode"), CATPPUCCIN("Catppuccin"), ROSE_PINE("Rosé Pine"), NORD("Nord") }
-
-data class Prefs(val theme: ThemeMode = ThemeMode.SYSTEM, val dynamicColor: Boolean = false, val palette: Palette = Palette.POCKET, val onboarded: Boolean = false)
+data class Prefs(val theme: ThemeMode = ThemeMode.SYSTEM, val dynamicColor: Boolean = false, val onboarded: Boolean = false)
 
 class Store(private val context: Context) {
     val servers: Flow<List<Server>> = context.dataStore.data.map { decode(it[SERVERS]) }
@@ -43,12 +39,10 @@ class Store(private val context: Context) {
         Prefs(
             theme = p[THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
             dynamicColor = p[DYNAMIC] ?: false,
-            palette = p[PALETTE]?.let { runCatching { Palette.valueOf(it) }.getOrNull() } ?: Palette.POCKET,
             onboarded = p[ONBOARDED] ?: false,
         )
     }
 
-    suspend fun setPalette(p: Palette) { context.dataStore.edit { it[PALETTE] = p.name } }
     suspend fun setTheme(mode: ThemeMode) { context.dataStore.edit { it[THEME] = mode.name } }
     suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC] = on } }
     suspend fun setOnboarded() { context.dataStore.edit { it[ONBOARDED] = true } }

@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.PocketCode" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0F1512</item>
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

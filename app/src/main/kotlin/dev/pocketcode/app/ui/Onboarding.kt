@@ -1,6 +1,5 @@
 package dev.pocketcode.app.ui
 
-import android.app.Activity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -39,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +57,6 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -68,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import com.composables.icons.lucide.R as Lucide
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
@@ -90,7 +86,7 @@ private val Hairline = Color.White.copy(alpha = 0.10f)
 private val Dim = Color.White.copy(alpha = 0.62f)
 
 /**
- * Always-dark, dev-tool style onboarding: an aurora of the palette's own colours drifting over film grain,
+ * Always-dark, dev-tool style onboarding: an aurora of Nord's frost colours drifting over film grain,
  * editorial type, and slices of the real UI (terminal, approval, pairing) instead of stock illustrations.
  */
 @Composable
@@ -98,7 +94,6 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     val last = pager.currentPage == pages.lastIndex
-    LightSystemBars()
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         Aurora(pager)
@@ -325,21 +320,3 @@ private fun PairSlice() {
 
 @Composable
 private fun Code(text: String, color: Color) = Text(text, fontFamily = Mono, fontSize = 13.sp, lineHeight = 22.sp, color = color, maxLines = 1)
-
-/** The canvas is always dark, so status and nav bar icons must be light while onboarding is up. */
-@Composable
-private fun LightSystemBars() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window ?: return@DisposableEffect onDispose { }
-        val bars = WindowCompat.getInsetsController(window, view)
-        val status = bars.isAppearanceLightStatusBars
-        val nav = bars.isAppearanceLightNavigationBars
-        bars.isAppearanceLightStatusBars = false
-        bars.isAppearanceLightNavigationBars = false
-        onDispose {
-            bars.isAppearanceLightStatusBars = status
-            bars.isAppearanceLightNavigationBars = nav
-        }
-    }
-}

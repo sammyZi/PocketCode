@@ -1,6 +1,11 @@
 package dev.pocketcode.app.ui
 
+import android.content.Context
 import android.net.Uri
+import android.widget.Toast
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,13 +70,20 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
     var pasted by remember { mutableStateOf<Pending.Pair?>(null) }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Bridges") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Bridges") },
+                actions = {
+                    IconButton(onClick = { pasting = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_clipboard_paste), "Paste pairing link") }
+                },
+            )
+        },
         floatingActionButton = {
             val source = remember { MutableInteractionSource() }
             ExtendedFloatingActionButton(
-                onClick = { pasting = true },
-                icon = { Icon(painterResource(Lucide.drawable.lucide_ic_plus), null) },
-                text = { Text("Pair") },
+                onClick = { scanQr(context) { pasted = it } },
+                icon = { Icon(painterResource(Lucide.drawable.lucide_ic_scan_qr_code), null) },
+                text = { Text("Scan QR") },
                 interactionSource = source,
                 modifier = Modifier.padding(bottom = bottom).pressScale(source),
             )
@@ -109,7 +121,7 @@ private fun EmptyBridges(modifier: Modifier) {
         )
         Step(1, "On your computer, start OpenCode:", "opencode serve")
         Step(2, "In your project folder, start the bridge:", "bridge")
-        Step(3, "Scan the QR code it prints with your camera, or tap Pair and paste the link.", null)
+        Step(3, "Tap Scan QR and point the phone at the code it prints, or paste the link from the top bar.", null)
     }
 }
 
@@ -185,9 +197,7 @@ fun Link.label(): String = when (this) {
 @Composable
 private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (String, String) -> Unit) {
     var text by remember { mutableStateOf("") }
-    val uri = remember(text) { runCatching { Uri.parse(text.trim()) }.getOrNull() }
-    val url = uri?.takeIf { it.scheme == "pocketcode" }?.getQueryParameter("u")
-    val token = uri?.takeIf { it.scheme == "pocketcode" }?.getQueryParameter("t")
+    val link = remember(text) { parsePairLink(text) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Paste pairing link") },
@@ -196,13 +206,35 @@ private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (String, String) -> U
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("pocketcode://pair?…") },
-                isError = text.isNotBlank() && (url == null || token == null),
+                isError = text.isNotBlank() && link == null,
                 supportingText = { Text("The bridge prints this link under the QR code.") },
             )
         },
-        confirmButton = { TextButton(enabled = url != null && token != null, onClick = { onLink(url!!, token!!) }) { Text("Continue") } },
+        confirmButton = { TextButton(enabled = link != null, onClick = { link?.let { onLink(it.url, it.token) } }) { Text("Continue") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** `pocketcode://pair?u=<bridge url>&t=<one-time token>`, as the bridge prints it; anything else is null. */
+private fun parsePairLink(text: String?): Pending.Pair? {
+    val uri = runCatching { Uri.parse(text?.trim()) }.getOrNull()?.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
+    val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return null
+    val token = uri.getQueryParameter("t")?.takeIf { it.isNotBlank() } ?: return null
+    return Pending.Pair(url, token)
+}
+
+/**
+ * Google's code scanner: Play services shows its own camera screen and hands back only the decoded text,
+ * so PocketCode needs no camera permission. The result still goes through the pairing confirmation.
+ */
+private fun scanQr(context: Context, onPair: (Pending.Pair) -> Unit) {
+    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+    GmsBarcodeScanning.getClient(context, options).startScan()
+        .addOnSuccessListener { code ->
+            parsePairLink(code.rawValue)?.let(onPair)
+                ?: Toast.makeText(context, "That QR code isn't a PocketCode pairing code.", Toast.LENGTH_LONG).show()
+        }
+        .addOnFailureListener { Toast.makeText(context, "Couldn't open the scanner: ${it.message}", Toast.LENGTH_LONG).show() }
 }
 
 /** Pairing always asks first: a link can come from anywhere, so the user sees which address they trust. */
