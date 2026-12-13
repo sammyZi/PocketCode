@@ -74,8 +74,15 @@ private const val RATE = 16_000
 private class Mic private constructor(private val rec: AudioRecord, val source: ParcelFileDescriptor, private val out: java.io.OutputStream) {
     @Volatile private var on = true
 
-    /** Stops recording; closing the pipe tells the recogniser the note is over. */
-    fun close() { on = false }
+    /**
+     * Stops recording; closing the pipe tells the recogniser the note is over. Our copy of the read end stays open
+     * while recording: the recogniser receives it later than startListening returns, and again on each restart.
+     * It's closed a moment after, which also frees a write blocked on a recogniser that stopped reading.
+     */
+    fun close() {
+        on = false
+        Handler(Looper.getMainLooper()).postDelayed({ runCatching { source.close() } }, 1_000)
+    }
 
     private fun pump(level: (Float) -> Unit) {
         val buf = ShortArray(RATE / 50) // 20 ms
@@ -239,8 +246,6 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         sr.startListening(intent())
-        // The recogniser has its own copy of the pipe's read end now; when it lets go, the mic thread stops.
-        mic[0]?.source?.let { runCatching { it.close() } }
         onDispose { live = false; mic[0]?.close(); sr.destroy() }
     }
 

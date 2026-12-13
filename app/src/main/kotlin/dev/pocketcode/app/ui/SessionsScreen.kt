@@ -73,6 +73,9 @@ import dev.pocketcode.protocol.SessionInfo
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import dev.pocketcode.app.Link
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 
 private data class Row(val client: BridgeClient, val session: SessionInfo, val chat: ChatState?) {
     val key get() = client.server.id + "/" + session.id
@@ -161,7 +164,20 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     ) { pad ->
         PullToRefreshBox(
             isRefreshing = refreshing,
-            onRefresh = { refreshing = true; act { try { clients.forEach { it.refresh() } } finally { refreshing = false } } },
+            // Each computer on its own, at once: one that's off (OpenCode not running) neither stops the others nor
+            // blames them; a failure names its computer and app.
+            onRefresh = {
+                refreshing = true
+                scope.launch {
+                    val failed = clients.filter { it.link.value !is Link.Offline }.map { c ->
+                        async { runCatching { c.refresh() }.exceptionOrNull()?.let { c } }
+                    }.awaitAll().filterNotNull()
+                    refreshing = false
+                    failed.firstOrNull()?.let { c ->
+                        snack.showSnackbar("Couldn't refresh ${c.apps.joinToString(" & ") { CodingApp.of(it).label }} on ${c.server.name}")
+                    }
+                }
+            },
             modifier = Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
