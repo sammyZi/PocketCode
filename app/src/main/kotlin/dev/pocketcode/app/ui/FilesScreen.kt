@@ -148,7 +148,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            SearchMode.entries.filter { !client.server.direct || it == SearchMode.Names }.forEach { m -> FilterChip(mode == m, { mode = m; search() }, label = { Text(m.label) }) }
+                            SearchMode.entries.filter { (!client.server.direct || it == SearchMode.Names) && (it != SearchMode.Symbols || "opencode" in client.apps) }.forEach { m -> FilterChip(mode == m, { mode = m; search() }, label = { Text(m.label) }) }
                         }
                     }
                 }
@@ -166,19 +166,24 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                     }
                 } else {
                     if (nodes == null && error == null) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    items(nodes.orEmpty(), key = { it.path }) { n ->
+                    // Like an editor's explorer: folders first, ignored ones (node_modules, build) last, compact rows.
+                    val sorted = nodes.orEmpty().sortedWith(compareBy({ it.ignored }, { it.type != "directory" }, { it.name.lowercase() }))
+                    items(sorted, key = { it.path }) { n ->
                         val dirNode = n.type == "directory"
                         val change = changes[n.path] ?: if (dirNode) changes.values.firstOrNull { it.path.startsWith(n.path + "/") } else null
-                        ListItem(
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            leadingContent = {
-                                Icon(painterResource(if (dirNode) Lucide.drawable.lucide_ic_folder else Lucide.drawable.lucide_ic_file), null, Modifier.size(20.dp),
-                                    tint = if (n.ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            headlineContent = { Text(n.name, fontFamily = Mono, color = if (n.ignored) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface) },
-                            trailingContent = change?.let { c -> { ChangeMark(c, dirNode) } },
-                            modifier = Modifier.clickable { if (dirNode) path = n.path else open = n.path },
-                        )
+                        val cs = MaterialTheme.colorScheme
+                        Row(
+                            Modifier.fillMaxWidth().clickable { if (dirNode) path = n.path else open = n.path }.padding(horizontal = Space.m, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(painterResource(if (dirNode) Lucide.drawable.lucide_ic_folder else Lucide.drawable.lucide_ic_file), null, Modifier.size(18.dp),
+                                tint = if (n.ignored) cs.outline else if (dirNode) cs.primary else cs.onSurfaceVariant)
+                            Text(n.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = if (n.ignored) cs.outline else cs.onSurface)
+                            change?.let { ChangeMark(it, dirNode) }
+                            if (dirNode) Icon(painterResource(Lucide.drawable.lucide_ic_chevron_right), null, Modifier.size(16.dp), tint = cs.outline)
+                        }
                     }
                 }
             }

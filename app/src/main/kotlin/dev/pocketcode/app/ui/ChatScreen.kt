@@ -301,6 +301,7 @@ fun ChatScreen(
                         agent = if (claude) chat.modes.firstOrNull { it.id == chat.mode }?.name ?: chat.mode?.let { "Manual" }
                             else agent ?: agents.firstOrNull()?.name ?: "build",
                         commands = if (claude) emptyList() else builtinCommands + commands,
+                        shellPrefix = !claude,
                         enabled = online,
                         busy = chat.busy,
                         onModel = { picking = true },
@@ -626,6 +627,7 @@ private fun Composer(
     model: String?,
     agent: String?,
     commands: List<OcCommand>,
+    shellPrefix: Boolean = true,
     enabled: Boolean,
     busy: Boolean,
     onModel: () -> Unit,
@@ -654,7 +656,7 @@ private fun Composer(
     val text = field.text
     val c = MaterialTheme.colorScheme
     val stop = busy && text.isBlank() && files.isEmpty()
-    val shell = text.startsWith("!")
+    val shell = shellPrefix && text.startsWith("!")
     val plan = agent.equals("plan", ignoreCase = true)
     val matches = remember(text, commands) {
         if (!text.startsWith("/") || ' ' in text) emptyList()
@@ -688,7 +690,7 @@ private fun Composer(
             value = field,
             onValueChange = { field = it },
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (shell || text.startsWith("/")) Mono else null),
-            placeholder = { Text(if (busy) "Add a follow-up…" else "Ask, /command or !shell") },
+            placeholder = { Text(if (busy) "Add a follow-up…" else if (shellPrefix) "Ask, /command or !shell" else "Ask Claude Code, or /command") },
             maxLines = 6,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,

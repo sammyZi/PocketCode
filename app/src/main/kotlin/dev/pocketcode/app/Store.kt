@@ -55,7 +55,14 @@ class Store(private val context: Context) {
     suspend fun setOnboarded(done: Boolean = true) { context.dataStore.edit { it[ONBOARDED] = done } }
 
     suspend fun add(server: Server) {
-        context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.url == server.url } + server) }
+        // Pairing the same computer again (its IP changed, or a new code) replaces its entry and keeps the id, so pins,
+        // folded folders and cached chats stay; OpenCode (direct) and a bridge on one computer are separate entries.
+        context.dataStore.edit { p ->
+            val all = decode(p[SERVERS])
+            val same = { s: Server -> s.url == server.url || (s.name == server.name && s.direct == server.direct) }
+            val keep = all.firstOrNull(same)?.id ?: server.id
+            p[SERVERS] = encode(all.filterNot(same) + server.copy(id = keep))
+        }
     }
 
     suspend fun remove(id: String) {

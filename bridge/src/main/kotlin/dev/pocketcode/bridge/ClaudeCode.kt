@@ -130,9 +130,16 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         return modelList
     }
 
+    /** Whether [path] is a Claude Code session's folder (or inside one): the only places the phone may browse. */
+    fun knows(path: String): Boolean {
+        val p = File(path).canonicalPath
+        return folders.values.any { f -> File(f).canonicalPath.let { p == it || p.startsWith(it + File.separator) } }
+    }
+
     suspend fun history(id: String): List<Draft> {
         load(id)
-        return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() }
+        // Ends with whether a turn is running, so a reopened chat shows Stop (or not) correctly.
+        return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() } + Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(id in running)))
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
@@ -143,10 +150,10 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             live -= id
         }
         load(id)
-        running += id
         if (ref != null && ref.providerId == PROVIDER) {
             request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", "model"); put("value", ref.modelId) })
         }
+        running += id
         val turn = "you-${System.nanoTime()}"
         val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: Claude Code takes images only)" }
         publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", shown))), turn)
@@ -155,7 +162,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         }
         publish(id, Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(true))))
         segment.remove(id)
-        scope.launch {
+        scope.launch { try {
             val r = runCatching {
                 request("session/prompt", buildJsonObject {
                     put("sessionId", id)
@@ -177,13 +184,26 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             publishDiff(id)
             // What the adapter wrote this turn was already sent live; follow the file from here.
             file(id)?.length()?.let { synced[id] = it; offsets[id] = it }
+        } finally {
             running -= id
-        }
+            // Asks still open when the turn ends can't be answered any more: clear their cards.
+            asks.filterValues { it.sessionId == id }.keys.forEach { resolved(id, it) }
+        } }
+    }
+
+    /** Takes an ask's card off phones and out of history, as declined. */
+    suspend fun resolved(sid: String, approvalId: String) {
+        asks.remove(approvalId)
+        synchronized(transcript) { transcript[sid]?.remove("ask:$approvalId") }
+        emit(Draft(sid, EventType.APPROVAL_RESOLVED, toData(ApprovalResolved(approvalId, Decision.REJECT, "stopped"))))
     }
 
     suspend fun cancel(id: String) {
         // Requests still waiting on the phone are answered "cancelled", as ACP requires before the turn can end.
-        asks.filterValues { it.sessionId == id }.keys.forEach { a -> asks.remove(a)?.let { answer(it, buildJsonObject { put("outcome", "cancelled") }) } }
+        asks.filterValues { it.sessionId == id }.keys.forEach { a ->
+            asks[a]?.let { answer(it, buildJsonObject { put("outcome", "cancelled") }) }
+            resolved(id, a)
+        }
         notify("session/cancel", buildJsonObject { put("sessionId", id) })
     }
 

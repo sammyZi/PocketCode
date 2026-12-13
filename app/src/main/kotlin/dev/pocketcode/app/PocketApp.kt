@@ -41,7 +41,11 @@ class PocketApp : Application() {
         scope.launch { store.marks("muted").collect { muted = it } }
         scope.launch {
             store.servers.collect { servers ->
-                clients.update { old ->
+                clients.update { before ->
+                    // Gone, or re-paired with a new address or token: drop the old connection.
+                    val changed = before.filter { (id, c) -> servers.firstOrNull { it.id == id }?.let { it != c.server } == true }
+                    changed.values.forEach { it.stop() }
+                    val old = before - changed.keys
                     old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop(); cacheFor(it.server.id).delete(); java.io.File(filesDir, "cache/chats-${it.server.id}").deleteRecursively() }
                     servers.associate { s ->
                         s.id to (old[s.id] ?: BridgeClient(s, scope, cacheFor(s.id)).also { c ->

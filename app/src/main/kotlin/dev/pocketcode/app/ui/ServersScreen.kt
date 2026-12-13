@@ -246,7 +246,7 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
     }
     val host = c.server.url.substringAfter("://").substringBefore('/')
     Row(
-        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = if (nested) 48.dp + Space.m * 2 else Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp),
+        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = if (nested) 8.dp else 12.dp, bottom = if (nested) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!nested) {

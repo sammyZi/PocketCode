@@ -7,11 +7,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
@@ -196,7 +198,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     }
                     // Like Claude Code's sidebar: pinned first, then a section per project folder, newest activity first.
                     // A folder's header folds it away; folded folders are kept on the phone.
+                    // Each folder is one card: its header on top, its sessions inside, divided by hairlines.
                     fun row(list: List<Row>, showFolder: Boolean) = items(list, key = { it.key }) { r ->
+                        val last = r == list.last()
                         val k = r.key
                         fun mark(kind: String, on: Boolean) = scope.launch { app.store.mark(kind, k, on) }
                         SessionRow(
@@ -206,7 +210,10 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             showApp = filter == "all" && apps.size > 1,
                             showFolder = showFolder,
                             onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
-                            modifier = Modifier.animateItem(),
+                            modifier = Modifier.animateItem().padding(horizontal = Space.s)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow, if (last) RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp) else RoundedCornerShape(0.dp))
+                                .padding(bottom = if (last) Space.xs else 0.dp),
+                            divider = !last,
                         ) { action ->
                             val id = r.session.id
                             when (action) {
@@ -235,14 +242,14 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     }
                     val pinnedRows = shown.filter { it.key in pinned }
                     if (pinnedRows.isNotEmpty()) {
-                        item(key = "h:pinned") { FolderHeader("Pinned", null, pinnedRows.size, open = "pinned" !in collapsed, pin = true) { scope.launch { app.store.mark("collapsed", "pinned", "pinned" !in collapsed) } } }
+                        item(key = "h:pinned") { FolderHeader("Pinned", pinnedRows.size, open = "pinned" !in collapsed, pin = true, modifier = Modifier.animateItem()) { scope.launch { app.store.mark("collapsed", "pinned", "pinned" !in collapsed) } } }
                         if ("pinned" !in collapsed) row(pinnedRows, showFolder = true)
                     }
                     shown.filterNot { it.key in pinned }.groupBy { folderKey(it.session.directory) }.entries
                         .sortedByDescending { e -> e.value.maxOf { it.session.updatedAt } }
                         .forEach { (key, list) ->
                             val path = list.first().session.directory
-                            item(key = "h:$key") { FolderHeader(folderName(path), path, list.size, open = key !in collapsed) { scope.launch { app.store.mark("collapsed", key, key !in collapsed) } } }
+                            item(key = "h:$key") { FolderHeader(folderName(path), list.size, open = key !in collapsed, modifier = Modifier.animateItem()) { scope.launch { app.store.mark("collapsed", key, key !in collapsed) } } }
                             if (key !in collapsed) row(list, showFolder = false)
                         }
                 }
@@ -319,25 +326,22 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
 private fun folderKey(dir: String) = dir.replace('\\', '/').trimEnd('/').lowercase()
 private fun folderName(dir: String) = dir.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { dir.ifEmpty { "No folder" } }
 
-/** A project folder's section header: name, full path, how many sessions, and a chevron that folds it. */
+/** The top of a folder's card: folder icon, name, session count and a chevron that folds it. Folded, the card is just this. */
 @Composable
-private fun FolderHeader(name: String, path: String?, count: Int, open: Boolean, pin: Boolean = false, onToggle: () -> Unit) {
+private fun FolderHeader(name: String, count: Int, open: Boolean, pin: Boolean = false, modifier: Modifier = Modifier, onToggle: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val shape = if (open) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp)
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = Space.m, end = Space.m, top = Space.m, bottom = Space.xs),
+        modifier.padding(start = Space.s, end = Space.s, top = Space.m).fillMaxWidth().clip(shape).background(cs.surfaceContainerLow)
+            .clickable(onClick = onToggle).padding(horizontal = Space.m, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Icon(
-            painterResource(if (pin) Lucide.drawable.lucide_ic_pin else if (open) Lucide.drawable.lucide_ic_folder_open else Lucide.drawable.lucide_ic_folder),
-            null, Modifier.size(18.dp), tint = cs.onSurfaceVariant,
-        )
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (path != null && path != name) Text(path, style = MaterialTheme.typography.labelSmall, fontFamily = Mono, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_down else Lucide.drawable.lucide_ic_chevron_right), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+        Icon(painterResource(if (pin) Lucide.drawable.lucide_ic_pin else Lucide.drawable.lucide_ic_folder), null, Modifier.size(18.dp), tint = cs.primary)
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+            modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
+        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
     }
 }
 
@@ -359,7 +363,7 @@ private fun AppChip(label: String, app: CodingApp?, selected: Boolean, onClick: 
 }
 
 @Composable
-private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, showFolder: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
+private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, showFolder: Boolean, onOpen: () -> Unit, modifier: Modifier, divider: Boolean = false, onAction: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     val s = r.session
@@ -368,8 +372,13 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
     val time = DateUtils.getRelativeTimeSpanString(s.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
     val folder = s.directory.substringAfterLast('\\').substringAfterLast('/')
     val cs = MaterialTheme.colorScheme
+    val line = cs.outlineVariant.copy(alpha = 0.5f)
     ListItem(
-        modifier = modifier.clickable(onClick = onOpen),
+        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = modifier.clickable(onClick = onOpen).drawBehind {
+            // A hairline between sessions in the same folder card.
+            if (divider) drawLine(line, androidx.compose.ui.geometry.Offset(16.dp.toPx(), size.height), androidx.compose.ui.geometry.Offset(size.width - 16.dp.toPx(), size.height), 1.dp.toPx())
+        },
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (marks.unread) Box(Modifier.size(8.dp).background(cs.primary, CircleShape))
@@ -414,8 +423,11 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                         item(if (marks.unread) "Mark as read" else "Mark as unread", if (marks.unread) Lucide.drawable.lucide_ic_mail_open else Lucide.drawable.lucide_ic_mail, "unread")
                         item(if (marks.muted) "Unmute" else "Mute", if (marks.muted) Lucide.drawable.lucide_ic_bell else Lucide.drawable.lucide_ic_bell_off, "mute")
                         HorizontalDivider()
-                        item("Compact", Lucide.drawable.lucide_ic_fold_vertical, "compact")
-                        item("Fork", Lucide.drawable.lucide_ic_git_fork, "fork")
+                        // Compact and fork are OpenCode's; JSON, media and info need OpenCode 2 paired directly.
+                        val oc = r.session.agent != "claude"
+                        val direct = r.client.server.direct
+                        if (oc) item("Compact", Lucide.drawable.lucide_ic_fold_vertical, "compact")
+                        if (oc) item("Fork", Lucide.drawable.lucide_ic_git_fork, "fork")
                         DropdownMenuItem(
                             text = { Text("Export") },
                             leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_share_2), null, Modifier.size(20.dp)) },
@@ -424,10 +436,10 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                         )
                         if (export) {
                             DropdownMenuItem(text = { Text("As Markdown") }, onClick = { menu = false; onAction("markdown") }, modifier = Modifier.padding(start = Space.l))
-                            DropdownMenuItem(text = { Text("As JSON") }, onClick = { menu = false; onAction("json") }, modifier = Modifier.padding(start = Space.l))
+                            if (direct) DropdownMenuItem(text = { Text("As JSON") }, onClick = { menu = false; onAction("json") }, modifier = Modifier.padding(start = Space.l))
                         }
-                        item("Session media", Lucide.drawable.lucide_ic_images, "media")
-                        item("Session info", Lucide.drawable.lucide_ic_info, "info")
+                        if (direct) item("Session media", Lucide.drawable.lucide_ic_images, "media")
+                        if (direct) item("Session info", Lucide.drawable.lucide_ic_info, "info")
                         HorizontalDivider()
                         item("Delete session", Lucide.drawable.lucide_ic_trash_2, "delete", cs.error)
                     }

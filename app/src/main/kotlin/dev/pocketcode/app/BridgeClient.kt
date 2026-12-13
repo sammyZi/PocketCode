@@ -286,8 +286,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     private fun apply(e: Event) {
         val sid = e.sessionId
-        if (sid != null) chats.update { it + (sid to (it[sid] ?: ChatState()).reduce(e)) }
-        if (e.type == EventType.SESSION_STARTED || e.type == EventType.SESSION_ENDED) scope.launch { refreshQuietly() }
+        // One event the app can't read is skipped, not fatal to the connection.
+        if (sid != null) chats.update { it + (sid to (it[sid] ?: ChatState()).let { c -> runCatching { c.reduce(e) }.getOrDefault(c) }) }
+        // A finished reply may have retitled the session and moved it up the list.
+        if (e.type == EventType.SESSION_STARTED || e.type == EventType.SESSION_ENDED || e.type == EventType.MESSAGE_FINAL) scope.launch { refreshQuietly() }
         events.tryEmit(e)
     }
 
@@ -379,7 +381,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             c.agent?.let { a -> agentChoice.update { if (sessionId in it) it else it + (sessionId to a) } }
             c.model?.let { m -> modelChoice.update { if (sessionId in it) it else it + (sessionId to m) } }
         }
-        val seen = fetchedAt[sessionId] ?: saved?.updatedAt
+        // The saved copy shows at once; it's still fetched once per run (approvals, mode, and the bridge then follows the
+        // session live). After that, only when the session changed.
+        val seen = fetchedAt[sessionId]
         val now = sessions.value.firstOrNull { it.id == sessionId }?.updatedAt
         if (seen != null && now != null && now > 0 && seen == now) return extras(dirOf(sessionId))
         val stamp = if (direct) open2(sessionId) else { open1(sessionId); now ?: 0 }
@@ -422,9 +426,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     private suspend fun open1(sessionId: String) {
         val history = get<List<Event>>("/sessions/$sessionId/history")
-        val fresh = history.fold(ChatState()) { s, e -> s.reduce(e) }
-        // Keep live-only state (busy flag) that history can't know.
-        chats.update { it + (sessionId to fresh.copy(busy = it[sessionId]?.busy ?: false)) }
+        val fresh = history.fold(ChatState()) { s, e -> runCatching { s.reduce(e) }.getOrDefault(s) }
+        // History ends with the session's status when the bridge knows it; otherwise keep the live flag.
+        val known = history.any { it.type == EventType.SESSION_STATUS }
+        chats.update { it + (sessionId to if (known) fresh else fresh.copy(busy = it[sessionId]?.busy ?: false)) }
         // Questions and todos aren't part of the bridge's history, so ask OpenCode for the current ones.
         val dir = dirOf(sessionId)
         runCatching {
@@ -673,7 +678,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             directory?.takeIf { it.isNotBlank() }?.let { d -> put("location", buildJsonObject { put("directory", d) }) }
         }).data.jsonObject).also { refreshQuietly() }
     } else
-        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }, agent))).also { refreshQuietly() }
+        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }, agent))).also { s ->
+            refreshQuietly()
+            // Claude Code lists a session only once it has a message: keep the new one listed (and known as Claude's).
+            if (sessions.value.none { it.id == s.id }) sessions.update { listOf(s) + it }
+        }
 
     suspend fun rename(id: String, title: String) {
         if (direct) { api("session/$id", HttpMethod.Patch, buildJsonObject { put("title", title) }); refreshQuietly(); return }

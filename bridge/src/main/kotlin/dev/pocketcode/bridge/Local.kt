@@ -69,7 +69,8 @@ object Local {
                 buildJsonObject { put("applied", ok) }
             }
             // Asked for by the chat screen for OpenCode features: none here.
-            route in setOf("find/symbol", "question", "command", "agent") || (route.startsWith("session/") && route.endsWith("/todo")) -> buildJsonArray { }
+            // (Not question or todo: those 404 so the app keeps the ones from history.)
+            route in setOf("find/symbol", "command", "agent") -> buildJsonArray { }
             else -> null
         }
     }

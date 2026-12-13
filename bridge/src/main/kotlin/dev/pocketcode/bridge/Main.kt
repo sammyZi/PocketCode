@@ -276,7 +276,9 @@ fun main(args: Array<String>) {
                         if ("opencode" !in agents) {
                             val q = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
                             val body = if (call.request.httpMethod == io.ktor.http.HttpMethod.Get) "" else call.receiveText()
-                            val res = runCatching { Local.handle(path, q, body, q["directory"] ?: dir) }
+                            // Only the bridge's folder and Claude Code session folders, never any path a phone names.
+                            val folder = q["directory"]?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                            val res = runCatching { Local.handle(path, q, body, folder) }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Failed", status = HttpStatusCode.BadRequest) }
                                 ?: return@authed call.respondText("Not on a Claude Code bridge", status = HttpStatusCode.NotFound)
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)
@@ -348,7 +350,8 @@ private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd:
     if (claude?.owns(sid) == true) return when (cmd.type) {
         CommandType.PROMPT -> cmd.payload<Prompt>().let { claude.prompt(sid, it.text, it.model, it.files) }
         CommandType.INTERRUPT -> claude.cancel(sid)
-        CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { claude.reply(it.approvalId, it.decision); Unit }
+        // A card whose ask is gone (turn stopped, bridge restarted): just take it off the phone.
+        CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { if (!claude.reply(it.approvalId, it.decision)) claude.resolved(sid, it.approvalId) }
         CommandType.SET_MODE -> claude.setMode(sid, cmd.payload<dev.pocketcode.protocol.SetMode>().modeId)
         else -> Unit
     }
