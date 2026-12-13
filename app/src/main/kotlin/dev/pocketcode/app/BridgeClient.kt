@@ -272,10 +272,13 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         http.prepareGet(server.url + "/api/event") { auth() }.execute { res ->
             if (!res.status.isSuccess()) throw IOException(res.bodyAsText().ifBlank { res.status.toString() }.take(300))
             val body = res.bodyAsChannel()
-            online()
+            // Online only once OpenCode itself speaks (it sends server.connected first): a relay or proxy can answer
+            // 200 and keep the stream open while OpenCode on the computer is off.
+            var heard = false
             while (true) {
                 val line = body.readUTF8Line() ?: return@execute
                 if (!line.startsWith("data:")) continue
+                if (!heard) { heard = true; online() }
                 val r = runCatching { live.translate(ProtocolJson.parseToJsonElement(line.removePrefix("data:")).jsonObject) }.getOrNull() ?: continue
                 r.events.forEach(::apply)
                 r.reload?.takeIf { it in opened }?.let { scope.launch { reloadQuietly(it) } }
