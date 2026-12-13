@@ -136,13 +136,23 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
+        // Claude Desktop (or the CLI) wrote to this session since the adapter loaded it: reload, so the reply builds on that.
+        val f = file(id)
+        if (id in live && f != null && f.length() > (synced[id] ?: 0)) {
+            runCatching { request("session/close", buildJsonObject { put("sessionId", id) }) }
+            live -= id
+        }
         load(id)
+        running += id
         if (ref != null && ref.providerId == PROVIDER) {
             request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", "model"); put("value", ref.modelId) })
         }
         val turn = "you-${System.nanoTime()}"
         val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: Claude Code takes images only)" }
         publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", shown))), turn)
+        files.filter { it.mime.startsWith("image/") }.forEachIndexed { i, img ->
+            publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, "$turn:img$i", "user", "", image = img.url))), "$turn:img$i")
+        }
         publish(id, Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(true))))
         segment.remove(id)
         scope.launch {
@@ -164,6 +174,10 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             val err = r.exceptionOrNull()?.message ?: stop?.takeIf { it == "refusal" || it == "max_tokens" }?.let { "Claude Code stopped: $it" }
             publish(id, Draft(id, EventType.MESSAGE_FINAL, JsonObject(toData(MessageFinal(msg, "assistant", model[id], err)) + ("usage" to toData(usage)))), "final:$msg")
             publish(id, Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(false))))
+            publishDiff(id)
+            // What the adapter wrote this turn was already sent live; follow the file from here.
+            file(id)?.length()?.let { synced[id] = it; offsets[id] = it }
+            running -= id
         }
     }
 
@@ -196,11 +210,15 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         if (id in live) return
         synchronized(transcript) { transcript[id] = LinkedHashMap() }
         replaying += id
+        val size = file(id)?.length()
         try {
             val r = request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} })
             options(r)
             modes(id, r)
+            publishDiff(id)
             live += id
+            size?.let { synced[id] = it; offsets[id] = it }
+            follow(id)
         } finally {
             replaying -= id
             segment.remove(id)
@@ -320,7 +338,14 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     private suspend fun update(sid: String, u: JsonObject) {
         when (val kind = u.str("sessionUpdate")) {
             "user_message_chunk", "agent_message_chunk", "agent_thought_chunk" -> {
-                val text = u.obj("content")?.takeIf { it.str("type") == "text" }?.str("text") ?: return
+                val content = u.obj("content") ?: return
+                if (content.str("type") == "image") {
+                    val msg = u.str("messageId") ?: System.nanoTime().toString()
+                    val key = "$msg:img${images.merge(msg, 1, Int::plus)}"
+                    val url = "data:${content.str("mimeType") ?: "image/png"};base64,${content.str("data").orEmpty()}"
+                    return publish(sid, Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(msg, key, if (kind == "user_message_chunk") "user" else "assistant", "", image = url))), key)
+                }
+                val text = content.takeIf { it.str("type") == "text" }?.str("text") ?: return
                 val msg = u.str("messageId")
                 val prev = segment[sid]
                 val key = if (prev != null && prev.first == kind && (msg == null || prev.second.startsWith(msg))) prev.second
@@ -362,6 +387,120 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         }
     }
 
+    // ---- Following sessions that Claude Desktop or the CLI is running ----
+
+    private val claudeHome = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path)
+    private val paths = ConcurrentHashMap<String, File>()
+    private val images = ConcurrentHashMap<String, Int>()
+    /** Session -> bytes of its transcript file the adapter has seen (load or its own turn), and the phone has been sent. */
+    private val synced = ConcurrentHashMap<String, Long>()
+    private val offsets = ConcurrentHashMap<String, Long>()
+    /** Sessions with a phone turn running in the adapter: it streams those itself, so the file isn't followed then. */
+    private val running = ConcurrentHashMap.newKeySet<String>()
+    private val following = ConcurrentHashMap.newKeySet<String>()
+    private val followedTools = ConcurrentHashMap<String, ToolCall>()
+
+    /** Claude Code's transcript of a session: projects/<folder>/<id>.jsonl in its config folder. */
+    private fun file(id: String): File? = paths[id] ?: File(claudeHome, "projects").listFiles()?.map { File(it, "$id.jsonl") }?.firstOrNull { it.isFile }?.also { paths[id] = it }
+
+    /**
+     * Sends phones each step another Claude Code process (Desktop, the CLI) appends to an open session's transcript,
+     * a step at a time as it's written. ponytail: polls every 0.7 s and never stops once a session is opened; a file
+     * watcher and closing on idle if many sessions get followed.
+     */
+    private fun follow(id: String) {
+        if (!following.add(id)) return
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(700)
+                val f = file(id) ?: continue
+                val start = offsets[id] ?: continue
+                val len = f.length()
+                if (id in running || len == start) continue
+                if (len < start) { offsets[id] = len; continue }
+                val bytes = java.io.RandomAccessFile(f, "r").use { r -> r.seek(start); ByteArray((len - start).toInt()).also(r::readFully) }
+                val end = bytes.lastIndexOf('\n'.code.toByte())
+                if (end < 0) continue // a line still being written
+                offsets[id] = start + end + 1
+                String(bytes, 0, end, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                    runCatching { followed(id, ProtocolJson.parseToJsonElement(line).jsonObject) }
+                }
+            }
+        }
+    }
+
+    /** One transcript line as drafts, keyed like the adapter's replay so nothing shows twice. */
+    internal suspend fun followed(sid: String, r: JsonObject) {
+        if (r.str("isSidechain") == "true" || r.str("isMeta") == "true") return
+        val m = r.obj("message") ?: return
+        val blocks = (m["content"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+            ?: m.str("content")?.let { listOf(buildJsonObject { put("type", "text"); put("text", it) }) } ?: return
+        fun delta(key: String, msg: String, role: String, text: String, reasoning: Boolean = false, image: String? = null) =
+            Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(msg, key, role, text, reasoning, image)))
+        when (r.str("type")) {
+            "user" -> {
+                val uuid = r.str("uuid") ?: return
+                var asked = false
+                blocks.forEachIndexed { i, b ->
+                    when (b.str("type")) {
+                        "text" -> b.str("text")?.takeUnless { it.isBlank() || it.trimStart().startsWith("<") }?.let {
+                            publish(sid, delta("$uuid:user_message_chunk", uuid, "user", it), "$uuid:user_message_chunk"); asked = true
+                        }
+                        "image" -> b.obj("source")?.let { s ->
+                            publish(sid, delta("$uuid:img$i", uuid, "user", "", image = "data:${s.str("media_type") ?: "image/png"};base64,${s.str("data").orEmpty()}"), "$uuid:img$i")
+                        }
+                        "tool_result" -> {
+                            val id = b.str("tool_use_id") ?: return@forEachIndexed
+                            val before = followedTools[id] ?: synchronized(transcript) { transcript[sid]?.get(id) }?.let { ProtocolJson.decodeFromJsonElement(ToolCall.serializer(), it.data) }
+                                ?: ToolCall(lastMessage[sid] ?: id, id, "tool", status = ToolStatus.RUNNING)
+                            val out = (b["content"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.str("text") }?.joinToString("\n") ?: b.str("content")
+                            val call = before.copy(status = if (b.str("is_error") == "true") ToolStatus.FAILED else ToolStatus.DONE, output = out?.take(4_000))
+                            followedTools[id] = call
+                            publish(sid, Draft(sid, EventType.TOOL_CALL, toData(call)), id)
+                        }
+                    }
+                }
+                if (asked) publish(sid, Draft(sid, EventType.SESSION_STATUS, toData(SessionStatus(true))))
+            }
+            "assistant" -> {
+                val msg = m.str("id") ?: r.str("uuid") ?: return
+                lastMessage[sid] = msg
+                m.str("model")?.let { model[sid] = it }
+                blocks.forEach { b ->
+                    when (b.str("type")) {
+                        "text" -> b.str("text")?.let { t ->
+                            val key = "$msg:agent_message_chunk"
+                            publish(sid, delta(key, msg, "assistant", texts.getOrPut(key) { StringBuilder() }.append(t).toString()), key)
+                        }
+                        "thinking" -> b.str("thinking")?.takeIf { it.isNotBlank() }?.let { t ->
+                            val key = "$msg:agent_thought_chunk"
+                            publish(sid, delta(key, msg, "assistant", texts.getOrPut(key) { StringBuilder() }.append(t).toString(), reasoning = true), key)
+                        }
+                        "tool_use" -> {
+                            val id = b.str("id") ?: return@forEach
+                            val call = ToolCall(msg, id, b.str("name") ?: "tool", null, b.obj("input")?.let(::inputText).orEmpty(), ToolStatus.RUNNING)
+                            followedTools[id] = call
+                            publish(sid, Draft(sid, EventType.TOOL_CALL, toData(call)), id)
+                        }
+                    }
+                }
+                val done = m.str("stop_reason") in setOf("end_turn", "stop_sequence", "max_tokens", "refusal")
+                if (done) {
+                    publish(sid, Draft(sid, EventType.MESSAGE_FINAL, toData(MessageFinal(msg, "assistant", m.str("model")))), "final:$msg")
+                    publishDiff(sid)
+                }
+                publish(sid, Draft(sid, EventType.SESSION_STATUS, toData(SessionStatus(!done))))
+            }
+        }
+    }
+
+    /** The session folder's uncommitted git changes, for the chat's Changes list. */
+    private suspend fun publishDiff(sid: String) {
+        val folder = folders[sid] ?: return
+        val files = kotlinx.coroutines.withContext(Dispatchers.IO) { Local.diff(folder) }
+        publish(sid, Draft(sid, EventType.DIFF_UPDATED, toData(dev.pocketcode.protocol.DiffUpdated(files))), "diff")
+    }
+
     /** Sends a draft to phones (unless history is being replayed) and keeps it, under [key], for history. */
     private suspend fun publish(sid: String, d: Draft, key: String? = null) {
         if (key != null) synchronized(transcript) { transcript.getOrPut(sid) { LinkedHashMap() }[key] = d }
@@ -381,10 +520,9 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             return if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c") + npx else npx
         }
 
-        /** Whether Claude Code is installed here (its CLI is on PATH). */
-        fun installed(): Boolean = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d ->
-            listOf("claude", "claude.exe", "claude.cmd").any { File(d, it).isFile }
-        }
+        /** Whether Claude Code is used here: its CLI on PATH, or its sessions folder (Claude Desktop has one, the CLI may be off PATH). */
+        fun installed(): Boolean = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path, "projects").isDirectory ||
+            System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d -> listOf("claude", "claude.exe", "claude.cmd").any { File(d, it).isFile } }
     }
 }
 

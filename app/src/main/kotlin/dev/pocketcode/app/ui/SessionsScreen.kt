@@ -90,6 +90,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     val unread by app.store.marks("unread").collectAsState(emptySet())
     val muted by app.store.marks("muted").collectAsState(emptySet())
     val filter by app.store.appFilter.collectAsState("all")
+    val collapsed by app.store.marks("collapsed").collectAsState(emptySet())
     val clients = if (serverId == null) all.values.toList() else listOfNotNull(all[serverId])
     if (serverId != null && clients.isEmpty()) return onBack()
     val rows by remember(clients) {
@@ -193,7 +194,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    items(shown.sortedByDescending { it.key in pinned }, key = { it.key }) { r ->
+                    // Like Claude Code's sidebar: pinned first, then a section per project folder, newest activity first.
+                    // A folder's header folds it away; folded folders are kept on the phone.
+                    fun row(list: List<Row>, showFolder: Boolean) = items(list, key = { it.key }) { r ->
                         val k = r.key
                         fun mark(kind: String, on: Boolean) = scope.launch { app.store.mark(kind, k, on) }
                         SessionRow(
@@ -201,6 +204,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             Marks(k in pinned, k in unread, k in muted),
                             showBridge = serverId == null && clients.map { it.server.name }.distinct().size > 1,
                             showApp = filter == "all" && apps.size > 1,
+                            showFolder = showFolder,
                             onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
                             modifier = Modifier.animateItem(),
                         ) { action ->
@@ -229,6 +233,18 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             }
                         }
                     }
+                    val pinnedRows = shown.filter { it.key in pinned }
+                    if (pinnedRows.isNotEmpty()) {
+                        item(key = "h:pinned") { FolderHeader("Pinned", null, pinnedRows.size, open = "pinned" !in collapsed, pin = true) { scope.launch { app.store.mark("collapsed", "pinned", "pinned" !in collapsed) } } }
+                        if ("pinned" !in collapsed) row(pinnedRows, showFolder = true)
+                    }
+                    shown.filterNot { it.key in pinned }.groupBy { folderKey(it.session.directory) }.entries
+                        .sortedByDescending { e -> e.value.maxOf { it.session.updatedAt } }
+                        .forEach { (key, list) ->
+                            val path = list.first().session.directory
+                            item(key = "h:$key") { FolderHeader(folderName(path), path, list.size, open = key !in collapsed) { scope.launch { app.store.mark("collapsed", key, key !in collapsed) } } }
+                            if (key !in collapsed) row(list, showFolder = false)
+                        }
                 }
             }
         }
@@ -300,6 +316,31 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 }
 
+private fun folderKey(dir: String) = dir.replace('\\', '/').trimEnd('/').lowercase()
+private fun folderName(dir: String) = dir.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { dir.ifEmpty { "No folder" } }
+
+/** A project folder's section header: name, full path, how many sessions, and a chevron that folds it. */
+@Composable
+private fun FolderHeader(name: String, path: String?, count: Int, open: Boolean, pin: Boolean = false, onToggle: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = Space.m, end = Space.m, top = Space.m, bottom = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Icon(
+            painterResource(if (pin) Lucide.drawable.lucide_ic_pin else if (open) Lucide.drawable.lucide_ic_folder_open else Lucide.drawable.lucide_ic_folder),
+            null, Modifier.size(18.dp), tint = cs.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (path != null && path != name) Text(path, style = MaterialTheme.typography.labelSmall, fontFamily = Mono, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_down else Lucide.drawable.lucide_ic_chevron_right), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+    }
+}
+
 /** A filter chip: filled in the primary color with a check when selected, so the choice reads at a glance. */
 @Composable
 private fun AppChip(label: String, app: CodingApp?, selected: Boolean, onClick: () -> Unit) {
@@ -318,7 +359,7 @@ private fun AppChip(label: String, app: CodingApp?, selected: Boolean, onClick: 
 }
 
 @Composable
-private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
+private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boolean, showFolder: Boolean, onOpen: () -> Unit, modifier: Modifier, onAction: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var export by remember { mutableStateOf(false) }
     val s = r.session
@@ -342,13 +383,13 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
             }
         },
         supportingContent = {
-            val where = if (showBridge) "$folder · ${r.client.server.name}" else folder
             val status = when {
-                pending > 0 -> "Waiting for you · "
-                busy -> "Working · "
-                else -> ""
+                pending > 0 -> "Waiting for you"
+                busy -> "Working"
+                else -> null
             }
-            Text("$status$where · $time", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val parts = listOfNotNull(status, folder.takeIf { showFolder }, time.toString(), r.client.server.name.takeIf { showBridge })
+            Text(parts.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         leadingContent = if (busy) {
             { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
@@ -408,6 +449,7 @@ private fun markdown(title: String, chat: ChatState): String = buildString {
             }
             is dev.pocketcode.app.ToolItem -> append("- `").append(item.call.name).append("` ").append(item.call.input.lineSequence().firstOrNull().orEmpty()).append("\n\n")
             is dev.pocketcode.app.NoticeItem -> append("_").append(item.text).append("_\n\n")
+            is dev.pocketcode.app.ImageItem -> append("_(image)_\n\n")
         }
     }
 }

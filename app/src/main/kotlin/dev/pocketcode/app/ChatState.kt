@@ -22,6 +22,8 @@ import kotlinx.serialization.json.jsonPrimitive
 @kotlinx.serialization.Serializable sealed interface Item { val key: String }
 @kotlinx.serialization.Serializable data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false, val messageId: String = "") : Item
 @kotlinx.serialization.Serializable data class ToolItem(override val key: String, val call: ToolCall) : Item
+/** An image in the chat, as a `data:` URL: what the user attached, here or in Claude Desktop. */
+@kotlinx.serialization.Serializable data class ImageItem(override val key: String, val role: String, val url: String) : Item
 @kotlinx.serialization.Serializable data class NoticeItem(override val key: String, val text: String) : Item
 
 /** Everything one chat screen shows, rebuilt from unified events by [reduce]. */
@@ -41,6 +43,7 @@ data class ChatState(
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
     EventType.MESSAGE_DELTA -> {
         val d = e.payload<MessageDelta>()
+        if (d.image != null) return upsert(ImageItem(d.partId, d.role, d.image!!))
         val base = if (d.role == "user") dropLocal(d.text) else this
         base.upsert(TextItem(d.partId, d.role, d.text, d.reasoning, messageId = d.messageId))
     }

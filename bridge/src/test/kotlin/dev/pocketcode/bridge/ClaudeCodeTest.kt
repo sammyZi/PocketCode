@@ -61,6 +61,47 @@ class ClaudeCodeTest {
     }
 }
 
+/** Lines Claude Desktop writes to a session's transcript, as the bridge passes them on while following it. */
+class FollowTest {
+    @Test
+    fun desktopLinesBecomeChatEvents() = runBlocking {
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log")) { drafts += it }
+        val lines = listOf(
+            """{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0K"}},{"type":"text","text":"what is this"}]}}""",
+            """{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"Looking at the image"}],"stop_reason":"tool_use"}}""",
+            """{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.txt"}}],"stop_reason":"tool_use"}}""",
+            """{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"hello"}]}}""",
+            """{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"It says hello."}],"stop_reason":"end_turn"}}""",
+        )
+        lines.forEach { cc.followed("s1", ProtocolJson.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject) }
+        val deltas = drafts.filter { it.type == EventType.MESSAGE_DELTA }.map { ProtocolJson.decodeFromJsonElement(MessageDelta.serializer(), it.data) }
+        assertEquals("data:image/png;base64,iVBORw0K", deltas[0].image)
+        assertEquals(listOf("what is this", "Looking at the image", "It says hello."), deltas.drop(1).map { it.text })
+        val tool = drafts.filter { it.type == EventType.TOOL_CALL }.map { ProtocolJson.decodeFromJsonElement(ToolCall.serializer(), it.data) }.last()
+        assertEquals(listOf("Read", "a.txt", "hello"), listOf(tool.name, tool.input, tool.output))
+        assertEquals(ToolStatus.DONE, tool.status)
+        val busy = drafts.filter { it.type == EventType.SESSION_STATUS }.map { it.data["busy"].toString() }
+        assertEquals("false", busy.last())
+    }
+}
+
+/** A real transcript's tail through [ClaudeCode.followed], printed. Run with FOLLOW_FILE=<path to a session .jsonl>. */
+class FollowLiveTest {
+    @Test
+    fun realTranscriptTail() = runBlocking {
+        val path = System.getenv("FOLLOW_FILE"); org.junit.Assume.assumeTrue(path != null)
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log")) { drafts += it }
+        File(path).readLines().takeLast(60).forEach { runCatching { cc.followed("s", ProtocolJson.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject) } }
+        drafts.forEach { d ->
+            val x = d.data
+            println("${d.type}: " + (x["text"] ?: x["name"]?.let { "$it ${x["input"]}".take(80) + " " + x["status"] } ?: x["image"]?.toString()?.take(40) ?: x).toString().replace("\n", " ").take(110))
+        }
+        assertTrue(drafts.isNotEmpty())
+    }
+}
+
 /** The real adapter through npx, listing this computer's Claude Code sessions and models (no model call). Run with CLAUDE_E2E=1. */
 class ClaudeCodeLiveTest {
     @Test

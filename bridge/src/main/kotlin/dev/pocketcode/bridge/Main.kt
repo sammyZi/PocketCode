@@ -85,7 +85,8 @@ private val usage = """
       --host <ip>         Address to listen on (default: Tailscale IP, else LAN IP; never 0.0.0.0 unless you pass it)
       --port <n>          Port (default 8787)
       --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)
-      --agents <list>     Apps to offer: opencode, claude, or both (default: both, claude when Claude Code is installed)
+      --agent <list>      Apps to run: claude (Claude Code), or opencode for OpenCode 1.x through the bridge.
+                          Without it, the bridge asks. --agents works too
       --dir <path>        Default workspace for new sessions (default: current folder)
       --name <text>       Name shown on the phone (default: computer name)
       --devices           List paired devices and exit
@@ -110,8 +111,10 @@ fun main(args: Array<String>) {
     val port = opts["port"]?.toInt() ?: 8787
     val dir = File(opts["dir"] ?: ".").canonicalPath
     val name = opts["name"] ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("bridge")
-    val agents = opts["agents"]?.split(',')?.map { it.trim().lowercase() }
-        ?: listOfNotNull("opencode", ClaudeCode.AGENT.takeIf { ClaudeCode.installed() })
+    // --agent works too: it's the obvious spelling for one app. Without either, ask (OpenCode isn't offered:
+    // phones pair with OpenCode 2 directly; --agents opencode still runs it through the bridge).
+    val picked = (opts["agents"] ?: opts["agent"])?.split(',')?.map { it.trim().lowercase() }
+    val agents = (picked ?: chooseApp()).toMutableList()
     // One command: reuse an OpenCode that's already running, otherwise start a private one.
     var oc = OpenCode(
         opts["opencode"] ?: "http://127.0.0.1:4096",
@@ -269,6 +272,15 @@ fun main(args: Array<String>) {
                     authed(pairing) {
                         // Not "path": OpenCode routes take a ?path= query parameter, and Ktor merges both into call.parameters.
                         val path = call.pathParameters.getAll("ocPath").orEmpty().joinToString("/")
+                        // No OpenCode here (a Claude Code bridge): files and git come from this computer's disk.
+                        if ("opencode" !in agents) {
+                            val q = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
+                            val body = if (call.request.httpMethod == io.ktor.http.HttpMethod.Get) "" else call.receiveText()
+                            val res = runCatching { Local.handle(path, q, body, q["directory"] ?: dir) }
+                                .getOrElse { return@authed call.respondText(it.message ?: "Failed", status = HttpStatusCode.BadRequest) }
+                                ?: return@authed call.respondText("Not on a Claude Code bridge", status = HttpStatusCode.NotFound)
+                            return@authed call.respondText(res.toString(), ContentType.Application.Json)
+                        }
                         val type = call.request.contentType().takeIf { it != io.ktor.http.ContentType.Any }
                         val hasBody = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { it > 0 } ?: (call.request.headers[HttpHeaders.TransferEncoding] != null)
                         val body = if (hasBody) call.receive<ByteArray>() else ByteArray(0)
@@ -316,6 +328,19 @@ fun main(args: Array<String>) {
             }
         }
     }.start(wait = true)
+}
+
+/** Asks which app to run; Claude Code when nobody's at the keyboard (or on Enter). */
+private fun chooseApp(): List<String> {
+    if (System.console() == null) return listOf(ClaudeCode.AGENT)
+    println()
+    println("  " + Style.bold("Which app should this bridge run?"))
+    println("  " + Style.accent("1") + "  Claude Code  " + Style.dim(if (ClaudeCode.installed()) "your CLI and Claude Desktop sessions" else "not found: install it from claude.com/claude-code"))
+    println("  " + Style.dim("2  Codex        coming soon"))
+    println("  " + Style.dim("   OpenCode needs no bridge: run ") + Style.code("opencode pair") + Style.dim(" and scan it in the app."))
+    print("  Choose " + Style.dim("[1]") + ": ")
+    if (readlnOrNull()?.trim() == "2") println("  " + Style.dim("Codex isn't supported yet; running Claude Code."))
+    return listOf(ClaudeCode.AGENT)
 }
 
 private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd: Command) {

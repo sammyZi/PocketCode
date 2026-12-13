@@ -50,7 +50,7 @@ object EventType {
  * ponytail: resends the whole part each update; switch to true deltas if bandwidth on long replies matters.
  */
 @Serializable
-data class MessageDelta(val messageId: String, val partId: String, val role: String, val text: String, val reasoning: Boolean = false)
+data class MessageDelta(val messageId: String, val partId: String, val role: String, val text: String, val reasoning: Boolean = false, val image: String? = null)
 
 @Serializable
 data class MessageFinal(val messageId: String, val role: String, val model: String? = null, val error: String? = null)

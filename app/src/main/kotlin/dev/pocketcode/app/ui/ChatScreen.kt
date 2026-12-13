@@ -19,6 +19,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.pocketcode.app.ImageItem
 import dev.pocketcode.app.AgentMode
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -224,7 +226,12 @@ fun ChatScreen(
                     Column {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (!online) link.label() else if (claude) "Claude Code · ${client.server.name}" else client.server.name,
+                            if (!online) link.label() else {
+                                // The project folder, so it's clear which project this chat works in.
+                                val folder = sessions.firstOrNull { it.id == sessionId }?.directory.orEmpty().trimEnd('/', '\\').substringAfterLast('\\').substringAfterLast('/')
+                                if (claude) listOf("Claude Code", folder).filter { it.isNotEmpty() }.joinToString(" · ")
+                                else listOf(folder, client.server.name).filter { it.isNotEmpty() }.joinToString(" · ")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (online) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             maxLines = 1,
@@ -233,9 +240,9 @@ fun ChatScreen(
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
                 actions = {
-                    // Terminal and files come from OpenCode; Claude Code's changes show in its tool calls, not a diff list.
+                    // The terminal comes from OpenCode; changes and files the bridge also answers from git and the disk.
                     if (hasOpenCode) IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
-                    if (!claude) IconButton(onClick = onDiff) {
+                    IconButton(onClick = onDiff) {
                         BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
                             Icon(painterResource(Lucide.drawable.lucide_ic_file_diff), "Changed files")
                         }
@@ -255,7 +262,7 @@ fun ChatScreen(
                                 sheet = "children"; children = null
                                 act { children = client.children(sessionId) }
                             }
-                            if (hasOpenCode) Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
+                            Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
                             if (!claude) {
                                 Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
                                 Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
@@ -535,6 +542,20 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
             else -> Markdown(rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item))
         }
         is ToolItem -> ToolRow(item.call, side)
+        is ImageItem -> {
+            val bitmap = remember(item.key) {
+                runCatching {
+                    val bytes = android.util.Base64.decode(item.url.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            Row(side.fillMaxWidth(), horizontalArrangement = if (item.role == "user") Arrangement.End else Arrangement.Start) {
+                if (bitmap != null) androidx.compose.foundation.Image(
+                    bitmap, "Image", Modifier.padding(start = 48.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(16.dp)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                ) else Text("Image", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         is NoticeItem -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = side.fillMaxWidth()) {
             Row(Modifier.padding(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_circle_alert), null, tint = MaterialTheme.colorScheme.onErrorContainer)

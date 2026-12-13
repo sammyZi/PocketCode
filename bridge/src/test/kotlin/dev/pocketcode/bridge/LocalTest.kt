@@ -1,0 +1,37 @@
+package dev.pocketcode.bridge
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class LocalTest {
+    private val repo = Files.createTempDirectory("pc-local").toFile()
+    private fun git(vararg a: String) = ProcessBuilder(listOf("git", "-C", repo.path) + a).redirectErrorStream(true).start().waitFor()
+
+    @Test
+    fun changesFilesAndSearchStayInTheFolder() {
+        git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+        File(repo, "a.txt").writeText("one\ntwo\n")
+        git("add", "."); git("commit", "-qm", "first")
+        File(repo, "a.txt").writeText("one\nTWO\nthree\n")
+        File(repo, "src").mkdirs(); File(repo, "src/new.kt").writeText("fun hello() = 1\n")
+
+        val diff = Local.diff(repo.path).associateBy { it.path }
+        assertEquals(setOf("a.txt", "src/new.kt"), diff.keys)
+        assertEquals(2 to 1, diff.getValue("a.txt").let { it.additions to it.deletions })
+        assertTrue(diff.getValue("src/new.kt").diff.contains("+fun hello() = 1"))
+
+        val list = Local.handle("file", mapOf("path" to "."), "", repo.path) as JsonArray
+        assertTrue(list.any { (it as JsonObject)["path"]!!.jsonPrimitive.content == "src" })
+        val text = Local.handle("file/content", mapOf("path" to "src/new.kt"), "", repo.path) as JsonObject
+        assertEquals("fun hello() = 1\n", text["content"]!!.jsonPrimitive.content)
+        assertEquals(1, (Local.handle("find", mapOf("pattern" to "hello"), "", repo.path) as JsonArray).size)
+        assertEquals("src/new.kt", (Local.handle("find/file", mapOf("query" to "new"), "", repo.path) as JsonArray).single().jsonPrimitive.content)
+        assertTrue(runCatching { Local.handle("file/content", mapOf("path" to "../../etc/passwd"), "", repo.path) }.isFailure)
+    }
+}

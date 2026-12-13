@@ -154,7 +154,22 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
                     item { EmptyBridges(Modifier.padding(Space.l)) }
                 } else {
                     if (nearby.isNotEmpty()) item { SectionLabel("Paired") }
-                    items(clients.values.toList(), key = { it.server.id }) { c -> ServerRow(c, onOpen, onApprovals, onTools, Modifier.animateItem()) }
+                    // One entry per computer: OpenCode (direct) and a Claude Code bridge on one laptop share its name, so
+                    // they show as that computer with a line per app.
+                    items(clients.values.groupBy { it.server.name }.entries.toList(), key = { it.key }) { (name, list) ->
+                        if (list.size == 1) ServerRow(list.single(), onOpen, onApprovals, onTools, Modifier.animateItem())
+                        else Column(Modifier.animateItem()) {
+                            Row(Modifier.fillMaxWidth().padding(start = Space.m, end = Space.m, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                BridgeTile(dot = null)
+                                Spacer(Modifier.width(Space.m))
+                                Column {
+                                    Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${list.size} connections", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            list.forEach { c -> ServerRow(c, onOpen, onApprovals, onTools, Modifier, nested = true) }
+                        }
+                    }
                 }
             }
         }
@@ -211,7 +226,7 @@ fun CodeChip(code: String) {
 }
 
 @Composable
-private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, onTools: (String) -> Unit, modifier: Modifier) {
+private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (String) -> Unit, onTools: (String) -> Unit, modifier: Modifier, nested: Boolean = false) {
     val link by c.link.collectAsState()
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -231,14 +246,22 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
     }
     val host = c.server.url.substringAfter("://").substringBefore('/')
     Row(
-        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp),
+        modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = if (nested) 48.dp + Space.m * 2 else Space.m, end = Space.xs, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BridgeTile(dot = tint, label = link.label())
-        Spacer(Modifier.width(Space.m))
+        if (!nested) {
+            BridgeTile(dot = tint, label = link.label())
+            Spacer(Modifier.width(Space.m))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.server.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Inside a computer's entry, each line is named by its apps, with the connection's state as a dot.
+                if (nested) {
+                    Box(Modifier.size(8.dp).background(tint, CircleShape))
+                    Spacer(Modifier.width(Space.s))
+                    c.apps.forEach { id -> AppMark(CodingApp.of(id), size = 18.dp); Spacer(Modifier.width(4.dp)) }
+                }
+                Text(if (nested) c.apps.joinToString(" · ") { CodingApp.of(it).label } else c.server.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ms?.let { Text("$it ms", fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant) }
             }
             Text(
@@ -247,7 +270,7 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
             )
             Text(link.label(), style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Which coding apps this computer runs for the phone.
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            if (!nested) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 c.apps.forEach { id ->
                     val a = CodingApp.of(id)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
