@@ -42,4 +42,19 @@ class ChatGroupingTest {
         assertEquals("plan", s.mode)
         assertEquals(listOf("Manual", "Plan"), s.modes.map { it.name })
     }
+
+    @Test
+    fun aReplyThatEditedFilesEndsWithItsChangesAndSaysWhatItDid() {
+        val edit = ToolCall("m2", "c2", "Edit", input = "file_path: D:/x/Terminals.kt", status = ToolStatus.DONE,
+            patch = "--- a/D:/x/Terminals.kt\n+++ b/D:/x/Terminals.kt\n@@ -1,1 +1,2 @@\n-a\n+b\n+c\n")
+        val write = ToolCall("m2", "c3", "Write", input = "", status = ToolStatus.DONE, patch = "--- /dev/null\n+++ b/D:/x/new.ps1\n@@ -1,0 +1,1 @@\n+hi\n")
+        val items = listOf(TextItem("u", "user", "fix it"), ToolItem("c1", tool), ToolItem("c2", edit), ToolItem("c3", write), TextItem("a", "assistant", "Done."))
+        val rows = group(items)
+        val changes = rows.last() as dev.pocketcode.app.ui.Changes
+        assertEquals(listOf("D:/x/Terminals.kt" to (2 to 1), "D:/x/new.ps1" to (1 to 0)), changes.files.map { it.path to (it.added to it.removed) })
+        assertEquals(listOf(false, true), changes.files.map { it.created })
+        assertEquals("Edited Terminals.kt and new.ps1, ran a command", dev.pocketcode.app.ui.summary(rows[1] as Steps))
+        // Not while the reply is still going.
+        assertEquals(false, group(items, busy = true).last() is dev.pocketcode.app.ui.Changes)
+    }
 }

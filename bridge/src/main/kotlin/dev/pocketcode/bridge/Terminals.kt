@@ -47,9 +47,13 @@ object Terminals {
     /** `pty`, `pty/{id}` with GET, POST, PUT (`{size: {cols, rows}}`) or DELETE. Null: not a terminal route. */
     fun handle(path: String, method: String, body: String, folder: String): JsonElement? {
         val id = path.removePrefix("pty").removePrefix("/").ifEmpty { null }
+        if (path.startsWith("pty") && id != null && DesktopConsoles.owns(id)) return DesktopConsoles.handle(id, method, body)
         return when {
             !path.startsWith("pty") -> null
-            id == null && method == "GET" -> buildJsonArray { terms.values.sortedBy { it.id }.forEach { add(json(it)) } }
+            id == null && method == "GET" -> buildJsonArray {
+                terms.values.sortedBy { it.id }.forEach { add(json(it)) }
+                DesktopConsoles.list().forEach { add(it) }
+            }
             id == null && method == "POST" -> json(start(folder))
             method == "PUT" -> {
                 val t = terms[id] ?: error("No terminal $id")
@@ -70,7 +74,9 @@ object Terminals {
         val command = if (windows) arrayOf("powershell.exe", "-NoLogo") else arrayOf(System.getenv("SHELL") ?: "/bin/bash", "-l")
         val env = HashMap(System.getenv()).apply { put("TERM", "xterm-256color") }
         val process = PtyProcessBuilder(command).setDirectory(File(folder).canonicalPath).setEnvironment(env)
-            .setInitialColumns(100).setInitialRows(30).setConsole(false).start()
+            .setInitialColumns(100).setInitialRows(30).setConsole(false)
+            // ConPTY, not winpty: winpty repaints the whole screen on each key (flicker on the phone) and mangles input.
+            .setUseWinConPty(true).start()
         val t = Term("pty${++next}", folder, command.first(), process)
         terms[t.id] = t
         Thread({
@@ -90,7 +96,8 @@ object Terminals {
     }
 
     /** The phone's socket for terminal [id]: what's on screen so far, then live output; its frames are keystrokes. */
-    suspend fun connect(id: String, phone: DefaultWebSocketSession) = coroutineScope {
+    suspend fun connect(id: String, phone: DefaultWebSocketSession): Unit = coroutineScope {
+        if (DesktopConsoles.owns(id)) return@coroutineScope DesktopConsoles.connect(id, phone)
         val t = terms[id] ?: return@coroutineScope
         val out = Channel<ByteArray>(Channel.UNLIMITED)
         t.listeners += out

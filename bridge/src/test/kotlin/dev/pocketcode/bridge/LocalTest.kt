@@ -50,6 +50,6 @@ class LocalTest {
         assertEquals(listOf("@@ -1,5 +1,6 @@", " a", " b", "-c", "+C", "+C2", " d", " e"), p.trimEnd().lines())
         assertEquals(null, Local.patch("same", "same"))
         val w = Local.patchOf("Write", kotlinx.serialization.json.Json.parseToJsonElement("""{"file_path":"x","content":"one\ntwo"}""") as kotlinx.serialization.json.JsonObject)!!
-        assertEquals(listOf("+one", "+two"), w.trimEnd().lines().drop(1))
+        assertEquals(listOf("--- /dev/null", "+++ b/x", "@@ -1,0 +1,2 @@", "+one", "+two"), w.trimEnd().lines())
     }
 }

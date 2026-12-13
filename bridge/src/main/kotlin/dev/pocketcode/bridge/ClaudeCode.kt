@@ -340,6 +340,47 @@ class ClaudeCode(
 
     // ---- JSON-RPC ----
 
+    /** Each model's context window, as the adapter reports it during a turn; kept for chats opened without one. */
+    private val windowsFile = File(log.parentFile, "context-windows.json")
+    private val windows = ConcurrentHashMap<String, Long>().apply {
+        runCatching { (ProtocolJson.parseToJsonElement(windowsFile.readText()) as JsonObject).forEach { (k, v) -> (v as? JsonPrimitive)?.longOrNull?.let { put(k, it) } } }
+    }
+
+    private fun learnWindow(model: String, size: Long) {
+        if (size <= 0 || windows.put(model, size) == size) return
+        runCatching { windowsFile.writeText(JsonObject(windows.mapValues { JsonPrimitive(it.value) }).toString()) }
+    }
+
+    /**
+     * How full the context is from a reply's token usage (what Claude Code counts: input, cache reads and writes,
+     * output), for chats opened or followed without a turn of the adapter's. The window is the model's as last
+     * reported, else Claude Code's own default for a model it doesn't know (1M).
+     */
+    private suspend fun contextFrom(sid: String, modelId: String?, usage: JsonObject) {
+        val used = listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens").sumOf { (usage[it] as? JsonPrimitive)?.longOrNull ?: 0L }
+        if (used <= 0) return
+        val size = modelId?.let { windows[it] } ?: windows.entries.firstOrNull { modelId != null && it.key.startsWith(modelId) }?.value ?: 1_000_000L
+        publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+            put("type", "claude.context"); putJsonObject("properties") { put("sessionID", sid); put("used", used); put("size", size) }
+        }), "context")
+    }
+
+    /** The context of a chat just opened: from the last reply in its saved transcript. */
+    private suspend fun contextOnOpen(sid: String) {
+        val f = file(sid) ?: return
+        val tail = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            java.io.RandomAccessFile(f, "r").use { r ->
+                val n = minOf(r.length(), 512_000L); r.seek(r.length() - n); ByteArray(n.toInt()).also(r::readFully)
+            }
+        }
+        val last = String(tail, Charsets.UTF_8).lines().asReversed().firstNotNullOfOrNull { l ->
+            if (!l.contains("\"usage\"") || !l.contains("\"assistant\"")) return@firstNotNullOfOrNull null
+            runCatching { ProtocolJson.parseToJsonElement(l).jsonObject }.getOrNull()
+                ?.takeIf { it.str("type") == "assistant" && it.str("isSidechain") != "true" }?.obj("message")
+        } ?: return
+        last.obj("usage")?.let { contextFrom(sid, last.str("model"), it) }
+    }
+
     /** For tests: session [id] works in [folder]. */
     internal fun remember(id: String, folder: String) { folders[id] = folder }
 
@@ -367,6 +408,7 @@ class ClaudeCode(
             modes(id, r)
             config(id, r)
             publishDiff(id)
+            if (synchronized(transcript) { transcript[id]?.containsKey("context") } != true) contextOnOpen(id)
             live += id
             size?.let { synced[id] = it; offsets[id] = it }
             file(id)?.let { if (midTurn(it)) elsewhere += id else elsewhere -= id }
@@ -623,7 +665,7 @@ class ClaudeCode(
                     ?.take(4_000)
                 // A file edit: ACP's diff content (old and new text), else the tool's own input.
                 val patch = (t["content"] as? JsonArray)?.mapNotNull { c -> (c as? JsonObject)?.takeIf { it.str("type") == "diff" } }
-                    ?.mapNotNull { d -> Local.patch(d.str("oldText").orEmpty(), d.str("newText").orEmpty()) }?.joinToString("")?.ifEmpty { null }
+                    ?.mapNotNull { d -> Local.patch(d.str("oldText").orEmpty(), d.str("newText").orEmpty())?.let { Local.header(d.str("path"), d.str("oldText") == null) + it } }?.joinToString("")?.ifEmpty { null }
                     ?: Local.patchOf(name, t["rawInput"] as? JsonObject)
                 val call = ToolCall(lastMessage[sid] ?: callId, callId, name, (t["title"] as? JsonPrimitive)?.contentOrNull, (t["rawInput"] as? JsonObject)?.let(::inputText).orEmpty(), status, output, patch)
                 publish(sid, Draft(sid, EventType.TOOL_CALL, toData(call)), callId)
@@ -637,6 +679,7 @@ class ClaudeCode(
             "current_mode_update" -> u.str("currentModeId")?.let { modeNow[sid] = it; publishMode(sid) }
             "usage_update" -> {
                 u.obj("_meta")?.str("_claude/model")?.let { model[sid] = it }
+                (u["size"] as? JsonPrimitive)?.longOrNull?.let { size -> (u.obj("_meta")?.str("_claude/model") ?: model[sid])?.let { learnWindow(it, size) } }
                 (u.obj("cost")?.get("amount") as? JsonPrimitive)?.doubleOrNull?.let { cost[sid] = it }
                 // How full the context window is, for the chat's header.
                 val used = (u["used"] as? JsonPrimitive)?.longOrNull
@@ -769,6 +812,7 @@ class ClaudeCode(
                 }
             }
             "assistant" -> {
+                m.obj("usage")?.let { contextFrom(sid, m.str("model"), it) }
                 val msg = m.str("id") ?: r.str("uuid") ?: return
                 lastMessage[sid] = msg
                 m.str("model")?.let { model[sid] = it }

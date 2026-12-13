@@ -129,12 +129,15 @@ class GoneFolderTest {
         File(home, "projects/x").mkdirs()
         File(home, "projects/x/s1.jsonl").writeText(listOf(
             """{"type":"user","uuid":"u1","message":{"role":"user","content":"make it blue"}}""",
-            """{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Done, it's blue."}],"stop_reason":"end_turn"}}""",
+            """{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"Done, it's blue."}],"stop_reason":"end_turn","usage":{"input_tokens":10,"cache_read_input_tokens":300000,"cache_creation_input_tokens":36000,"output_tokens":90}}}""",
         ).joinToString("\n"))
         val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log"), claudeHome = home) { }
         cc.remember("s1", gone)
         val texts = cc.history("s1").filter { it.type == EventType.MESSAGE_DELTA }.map { it.data["text"]!!.jsonPrimitive.content }
         assertEquals(listOf("make it blue", "Done, it's blue."), texts)
+        // How full the context is, from the last reply's token usage, for the ring before any new turn.
+        val ctx = cc.history("s1").last { it.type == EventType.OC_EVENT && it.data["type"]?.jsonPrimitive?.content == "claude.context" }.data["properties"]!!.jsonObject
+        assertEquals(336_100L to 1_000_000L, ctx["used"]!!.jsonPrimitive.content.toLong() to ctx["size"]!!.jsonPrimitive.content.toLong())
         assertTrue(runCatching { cc.prompt("s1", "again", null, emptyList()) }.exceptionOrNull()?.message.orEmpty().contains("no longer exists"))
     }
 }

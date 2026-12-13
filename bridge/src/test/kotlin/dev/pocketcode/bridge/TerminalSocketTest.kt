@@ -24,7 +24,7 @@ import java.io.File
 class TerminalSocketTest {
     @Test
     fun typeACommand() = runBlocking {
-        val dir = File(System.getProperty("java.io.tmpdir")).canonicalPath
+        val dir = File(System.getProperty("java.io.tmpdir"), "a-folder-with-a-rather-long-name-like-real-ones").apply { mkdirs() }.canonicalPath
         val id = Terminals.handle("pty", "POST", "", dir)!!.jsonObject["id"]!!.jsonPrimitive.content
         val server = embeddedServer(Netty, port = 0) {
             install(WebSockets)
@@ -34,7 +34,7 @@ class TerminalSocketTest {
         val http = HttpClient(OkHttp) { install(ClientWebSockets) }
         val seen = StringBuilder()
         try {
-            Terminals.handle("pty/$id", "PUT", """{"size":{"cols":40,"rows":20}}""", dir)
+            Terminals.handle("pty/$id", "PUT", """{"size":{"cols":45,"rows":30}}""", dir)
             http.webSocket("ws://127.0.0.1:$port/pty/$id") {
                 // The phone sends each key as its own text frame.
                 "echo typed-\$(6*7)".forEach { outgoing.send(Frame.Text(it.toString())) }

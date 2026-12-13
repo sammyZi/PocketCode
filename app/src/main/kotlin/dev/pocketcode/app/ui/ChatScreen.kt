@@ -242,7 +242,7 @@ fun ChatScreen(
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
-                Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
+                Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff) { held = it }
             }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
@@ -434,7 +434,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, padding: PaddingValues, onHold: (TextItem) -> Unit) {
+private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, padding: PaddingValues, onDiff: () -> Unit, onHold: (TextItem) -> Unit) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
     // Stick to the newest message while the user is at the bottom; jumping, not animating, avoids flicker per token.
@@ -449,7 +449,7 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
         }
         return
     }
-    val rows = remember(chat.items) { group(chat.items).asReversed() }
+    val rows = remember(chat.items, chat.busy) { group(chat.items, chat.busy).asReversed() }
     // The newest run of thinking and tools is the live one while the agent works: its header is the activity line.
     val liveGroup = (rows.firstOrNull() as? Steps)?.takeIf { chat.busy }
     val scope = rememberCoroutineScope()
@@ -464,9 +464,13 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
         ) {
             if (chat.busy && liveGroup == null) item(key = "activity") { ActivityLine(items.firstOrNull(), Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
-            items(rows, key = { (it as? Steps)?.key ?: (it as Item).key }, contentType = { it::class }) { row ->
+            items(rows, key = { (it as? Steps)?.key ?: (it as? Changes)?.key ?: (it as Item).key }, contentType = { it::class }) { row ->
                 Box(Modifier.animateItem(placementSpec = null)) {
-                    if (row is Steps) StepsView(row, live = row === liveGroup, Modifier.padding(horizontal = Space.m)) else ItemView(row as Item, onHold)
+                    when (row) {
+                        is Steps -> StepsView(row, live = row === liveGroup, Modifier.padding(horizontal = Space.m))
+                        is Changes -> ChangesCard(row, onDiff, Modifier.padding(horizontal = Space.m))
+                        else -> ItemView(row as Item, onHold)
+                    }
                 }
             }
         }
@@ -506,23 +510,89 @@ private fun ActivityLine(latest: Item?, modifier: Modifier, trailing: @Composabl
 /** A run of thinking and tool calls between two things the user reads (their prompt, the agent's answer). */
 internal data class Steps(val key: String, val items: List<Item>)
 
-/** Folds each run of reasoning and tools into one [Steps], Claude Desktop style; prompts, answers and notices stay as they are. */
-internal fun group(items: List<Item>): List<Any> {
+/** A reply's file edits, Claude Desktop style: shown once the reply is done. */
+internal data class Changes(val key: String, val files: List<ChangedFile>)
+internal data class ChangedFile(val path: String, val added: Int, val removed: Int, val created: Boolean)
+
+/** The files a diff from the bridge touched (its "+++ b/path" lines), with lines added and removed per file. */
+internal fun changedFiles(patches: List<String>): List<ChangedFile> {
+    val out = LinkedHashMap<String, ChangedFile>()
+    for (p in patches) {
+        var path: String? = null; var created = false; var add = 0; var del = 0
+        fun flush() { path?.let { f -> out[f] = out[f]?.let { it.copy(added = it.added + add, removed = it.removed + del) } ?: ChangedFile(f, add, del, created) } }
+        for (l in p.lines()) when {
+            l.startsWith("--- ") -> { flush(); path = null; created = l == "--- /dev/null"; add = 0; del = 0 }
+            l.startsWith("+++ ") -> path = l.removePrefix("+++ ").removePrefix("b/")
+            l.startsWith("+") -> add++
+            l.startsWith("-") -> del++
+        }
+        flush()
+    }
+    return out.values.toList()
+}
+
+/**
+ * Folds each run of reasoning and tools into one [Steps], Claude Desktop style; prompts, answers and notices stay as
+ * they are. A reply that edited files ends with a [Changes] card (the last one only once [busy] is over).
+ */
+internal fun group(items: List<Item>, busy: Boolean = false): List<Any> {
     val out = mutableListOf<Any>()
     var run = mutableListOf<Item>()
+    var patches = mutableListOf<String>()
+    var last: Item? = null
     fun flush() { if (run.isNotEmpty()) { out += Steps("steps-" + run.first().key, run); run = mutableListOf() } }
-    for (i in items) {
-        if (i is ToolItem || (i is TextItem && i.reasoning)) run += i else { flush(); out += i }
+    fun changes() {
+        flush()
+        val files = changedFiles(patches)
+        if (files.isNotEmpty()) out += Changes("changes-" + last?.key, files)
+        patches = mutableListOf()
     }
-    flush()
+    for (i in items) {
+        if (i is TextItem && i.role == "user") changes()
+        if (i is ToolItem) i.call.patch?.let { patches += it }
+        if (i is ToolItem || (i is TextItem && i.reasoning)) run += i else { flush(); out += i }
+        last = i
+    }
+    if (busy) flush() else changes()
     return out
 }
 
-/** The short version of what it thought: the reasoning's own heading or first sentence. */
-private fun gist(steps: Steps): String? {
-    val thought = steps.items.filterIsInstance<TextItem>().lastOrNull { it.text.isNotBlank() }?.text ?: return null
-    val line = thought.lineSequence().map { it.trim().trim('*', '#', ' ', '_') }.firstOrNull { it.isNotBlank() } ?: return null
-    return line.substringBefore(". ").take(90)
+/** What a run of steps did, as Claude Desktop says it: "Edited A.kt and B.kt, ran 2 commands". */
+internal fun summary(steps: Steps): String {
+    val tools = steps.items.filterIsInstance<ToolItem>().map { it.call }
+    if (tools.isEmpty()) return "Thought"
+    fun n(k: Int, one: String, many: String) = if (k == 1) one else "$k $many"
+    fun names(paths: List<String>) = paths.distinct().map { it.substringAfterLast('/').substringAfterLast('\\') }.let {
+        when (it.size) { 0 -> "a file"; 1 -> it[0]; 2 -> "${it[0]} and ${it[1]}"; else -> "${it.size} files" }
+    }
+    fun path(c: ToolCall) = changedFiles(listOfNotNull(c.patch)).firstOrNull()?.path
+        ?: Regex("""(?:file_?[Pp]ath|path)["']?\s*[:=]\s*["']?([^"',\n}]+)""").find(c.input)?.groupValues?.get(1)?.trim()
+    val kinds = tools.groupBy { c ->
+        when (c.name.substringAfterLast("__").lowercase()) {
+            "edit", "multiedit", "write", "patch", "notebookedit" -> "edit"
+            "bash", "shell", "powershell", "bashoutput" -> "run"
+            "read" -> "read"
+            "grep", "glob", "list", "ls", "find", "search", "codesearch" -> "search"
+            "webfetch", "websearch", "fetch" -> "web"
+            "task", "agent" -> "agent"
+            "todowrite", "todoread" -> "plan"
+            else -> "other"
+        }
+    }
+    val parts = listOf("edit", "run", "read", "search", "web", "agent", "plan", "other").mapNotNull { k ->
+        val cs = kinds[k] ?: return@mapNotNull null
+        when (k) {
+            "edit" -> "edited " + names(cs.mapNotNull(::path))
+            "run" -> "ran " + n(cs.size, "a command", "commands")
+            "read" -> "read " + cs.mapNotNull(::path).let { if (it.isEmpty()) n(cs.size, "a file", "files") else names(it) }
+            "search" -> "searched the code"
+            "web" -> "searched the web"
+            "agent" -> "ran " + n(cs.size, "an agent", "agents")
+            "plan" -> "updated the plan"
+            else -> "used " + n(cs.size, "a tool", "tools")
+        }
+    }
+    return parts.joinToString(", ").replaceFirstChar { it.uppercase() }
 }
 
 /**
@@ -533,24 +603,21 @@ private fun gist(steps: Steps): String? {
 private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
     var open by rememberSaveable(steps.key) { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-    val tools = steps.items.count { it is ToolItem }
     val failed = steps.items.any { it is ToolItem && it.call.status == ToolStatus.FAILED }
     val chevron = @Composable {
-        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Hide steps" else "Show steps",
+        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_down else Lucide.drawable.lucide_ic_chevron_right), if (open) "Hide steps" else "Show steps",
             Modifier.padding(start = 4.dp).size(16.dp), tint = cs.onSurfaceVariant)
     }
     Column(modifier.fillMaxWidth().animateContentSize()) {
         Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }) {
             if (live) ActivityLine(steps.items.last(), Modifier, chevron)
             else Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(if (failed) Lucide.drawable.lucide_ic_circle_alert else Lucide.drawable.lucide_ic_brain), null,
-                    Modifier.padding(end = 8.dp).size(14.dp), tint = if (failed) cs.error else cs.tertiary)
                 Text(
-                    gist(steps) ?: "Worked",
+                    remember(steps) { summary(steps) },
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (tools > 0) Text("  · $tools ${if (tools == 1) "tool" else "tools"}", style = MaterialTheme.typography.bodySmall, color = cs.outline, maxLines = 1)
+                if (failed) Text("  Failed", style = MaterialTheme.typography.bodyMedium, color = cs.error, maxLines = 1)
                 // Lines the edits in this stretch added and removed, like Claude Code Desktop's "Edited 2 files +16 −3".
                 val (add, del) = steps.items.filterIsInstance<ToolItem>().map { lineCounts(it.call.patch) }.fold(0 to 0) { x, y -> (x.first + y.first) to (x.second + y.second) }
                 if (add + del > 0) ChangeCounts(add, del, Modifier.padding(start = 6.dp))
@@ -699,9 +766,36 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
     }
 }
 
+/** The end of a reply that edited files, like Claude Desktop's: each file with its counts, and the way to the diff. */
+@Composable
+private fun ChangesCard(c: Changes, onDiff: () -> Unit, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.OutlinedCard(modifier.fillMaxWidth()) {
+        Text("Changed ${c.files.size} ${if (c.files.size == 1) "file" else "files"}", style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = Space.m, vertical = 10.dp))
+        androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+        c.files.forEach { f ->
+            Row(Modifier.fillMaxWidth().clickable(onClick = onDiff).padding(horizontal = Space.m, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Icon(painterResource(if (f.created) Lucide.drawable.lucide_ic_file else Lucide.drawable.lucide_ic_code), null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+                Text(f.path.substringAfterLast('/').substringAfterLast('\\'), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (f.created) DiffGreen else cs.onSurface, modifier = Modifier.weight(1f))
+                if (f.created) Text("A", style = MaterialTheme.typography.labelMedium, color = DiffGreen)
+                ChangeCounts(f.added, f.removed)
+            }
+        }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onDiff).padding(horizontal = Space.m, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Text("View changes", style = MaterialTheme.typography.bodyMedium)
+            ChangeCounts(c.files.sumOf { it.added }, c.files.sumOf { it.removed })
+        }
+    }
+}
+
 /** Lines added and removed by a unified diff. */
 internal fun lineCounts(patch: String?): Pair<Int, Int> {
     if (patch == null) return 0 to 0
+    if (patch.startsWith("--- ")) return changedFiles(listOf(patch)).let { f -> f.sumOf { it.added } to f.sumOf { it.removed } }
     val lines = patch.lines().filterNot { it.startsWith("+++") || it.startsWith("---") }
     return lines.count { it.startsWith("+") } to lines.count { it.startsWith("-") }
 }

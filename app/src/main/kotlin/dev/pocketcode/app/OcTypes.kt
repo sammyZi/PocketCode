@@ -25,7 +25,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class FileNode(val name: String, val path: String, val type: String, val ignored: Boolean = false)
 @Serializable data class FileContent(val type: String, val content: String = "", val diff: String? = null)
 @Serializable data class FileStatus(val path: String, val added: Int = 0, val removed: Int = 0, val status: String)
-@Serializable data class Pty(val id: String, val title: String, val command: String = "", val cwd: String = "", val status: String = "running")
+@Serializable data class Pty(val id: String, val title: String, val command: String = "", val cwd: String = "", val status: String = "running",
+    /** A terminal already open on the computer (Claude Desktop's, Windows Terminal), not one the phone started. */
+    val desktop: Boolean = false)
 @Serializable data class OcTime(val created: Long = 0, val updated: Long = 0)
 @Serializable data class OcShare(val url: String)
 @Serializable data class OcSession(val id: String, val title: String = "", val directory: String = "", val parentID: String? = null, val share: OcShare? = null, val time: OcTime = OcTime())

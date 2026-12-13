@@ -7,8 +7,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,23 +22,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,15 +73,27 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     var status by remember { mutableStateOf("Starting…") }
     var ready by remember { mutableStateOf(false) }
     var ctrl by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
-    var font by remember { mutableIntStateOf(13) }
+    var alt by remember { mutableStateOf(false) }
     val input = remember { Channel<String>(Channel.UNLIMITED) }
     var web by remember { mutableStateOf<WebView?>(null) }
+    // The page's size in characters. The page reports it before a terminal exists, so it's kept and sent on connect,
+    // else the shell draws for 100 columns on a 45-column screen and typing lands off the right edge.
+    var size by remember { mutableStateOf(0 to 0) }
 
     fun send(s: String) {
         // Sticky Ctrl turns the next letter into its control code, like Termux.
-        val out = if (ctrl && s.length == 1 && s[0].isLetter()) { ctrl = false; (s[0].uppercaseChar().code - 64).toChar().toString() } else s
+        var out = if (ctrl && s.length == 1 && s[0].isLetter()) { ctrl = false; (s[0].uppercaseChar().code - 64).toChar().toString() } else s
+        if (alt) { alt = false; out = "\u001b" + out } // Alt: Esc before the key, as terminals take it
         input.trySend(out)
+    }
+
+    suspend fun sendSize(id: String, s: Pair<Int, Int>) {
+        if (s.first <= 0) return
+        runCatching {
+            client.oc("pty/$id", HttpMethod.Put, buildJsonObject {
+                put("size", buildJsonObject { put("cols", s.first); put("rows", s.second) })
+            }, dir)
+        }
     }
 
     suspend fun reload() {
@@ -98,7 +109,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         runCatching {
             reload()
-            current = ptys.firstOrNull { it.status == "running" }?.id ?: create()
+            current = ptys.firstOrNull { it.status == "running" && !it.desktop }?.id ?: create()
         }.onFailure { status = "Couldn't start a terminal: ${it.message}" }
     }
 
@@ -108,6 +119,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         if (!ready) return@LaunchedEffect
         web?.evaluateJavascript("reset()", null)
         status = ""
+        sendSize(id, size)
         runCatching {
             client.pty(id, dir) {
                 val writer = launch { for (s in input) outgoing.send(Frame.Text(s)) }
@@ -131,125 +143,156 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
 
     val bridge = remember {
         object {
-            @JavascriptInterface fun ready(cols: Int, rows: Int) { scope.launch { ready = true; resize(cols, rows) } }
+            @JavascriptInterface fun ready(cols: Int, rows: Int) { scope.launch { size = cols to rows; ready = true } }
             @JavascriptInterface fun input(d: String) = send(d)
             @JavascriptInterface fun resize(cols: Int, rows: Int) {
-                val id = current ?: return
-                scope.launch {
-                    runCatching {
-                        client.oc("pty/$id", HttpMethod.Put, buildJsonObject {
-                            put("size", buildJsonObject { put("cols", cols); put("rows", rows) })
-                        }, dir)
-                    }
-                }
+                scope.launch { size = cols to rows; current?.let { sendSize(it, size) } }
             }
         }
     }
 
     DisposableEffect(Unit) { onDispose { web?.destroy() } }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(ptys.firstOrNull { it.id == current }?.title ?: "Terminal", maxLines = 1)
-                    Text(status.ifBlank { dir ?: "" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+    androidx.activity.compose.BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun pick(id: String) { current = id; scope.launch { drawer.close() } }
+    // Termux's layout: the terminal edge to edge, sessions in a drawer from the left, two rows of extra keys below.
+    androidx.compose.material3.ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = true,
+        drawerContent = {
+            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = Color(0xFF121212), modifier = Modifier.width(300.dp)) {
+                LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) runCatching { reload() } }
+                Text("Sessions", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.padding(16.dp))
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f)) {
+                    val (desktop, own) = ptys.partition { it.desktop }
+                    items(own.size) { i -> SessionRow(own[i], i + 1, own[i].id == current) { pick(own[i].id) } }
+                    if (desktop.isNotEmpty()) item {
+                        Text("Open on this computer", style = MaterialTheme.typography.labelLarge, color = Color(0xFF9E9E9E),
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    }
+                    items(desktop.size) { i -> SessionRow(desktop[i], null, desktop[i].id == current) { pick(desktop[i].id) } }
                 }
-            },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-            actions = {
-                IconButton(onClick = { scope.launch { runCatching { current = create() }.onFailure { status = it.message ?: "Failed" } } }) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_plus), "New terminal")
-                }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "Terminal options") }
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        ptys.forEach { p ->
-                            DropdownMenuItem(
-                                text = { Text("${p.title}${if (p.status != "running") " (exited)" else ""}") },
-                                leadingIcon = { if (p.id == current) Icon(painterResource(Lucide.drawable.lucide_ic_check), null) },
-                                onClick = { menu = false; current = p.id },
-                            )
+                HorizontalDivider(color = Color(0xFF2A2A2A))
+                Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    DrawerAction(Lucide.drawable.lucide_ic_plus, "New session") {
+                        scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } }
+                    }
+                    DrawerAction(Lucide.drawable.lucide_ic_keyboard, "Keyboard") {
+                        scope.launch { drawer.close() }
+                        web?.let { w -> w.requestFocus(); w.evaluateJavascript("term.focus()", null)
+                            (w.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(w, 0) }
+                    }
+                    DrawerAction(Lucide.drawable.lucide_ic_clipboard_paste, "Paste") { clipboard.getText()?.text?.let(::send); scope.launch { drawer.close() } }
+                    DrawerAction(Lucide.drawable.lucide_ic_x, "Close session") {
+                        val id = current ?: return@DrawerAction
+                        scope.launch {
+                            runCatching { client.oc("pty/$id", HttpMethod.Delete, directory = dir); reload() }
+                            current = ptys.firstOrNull { it.status == "running" && !it.desktop }?.id
+                            if (current == null) onBack() else drawer.close()
                         }
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Larger text") }, onClick = { font = (font + 1).coerceAtMost(22); web?.evaluateJavascript("setFont($font)", null) })
-                        DropdownMenuItem(text = { Text("Smaller text") }, onClick = { font = (font - 1).coerceAtLeast(8); web?.evaluateJavascript("setFont($font)", null) })
-                        DropdownMenuItem(text = { Text("Close this terminal", color = MaterialTheme.colorScheme.error) }, onClick = {
-                            menu = false
-                            val id = current ?: return@DropdownMenuItem
-                            scope.launch {
-                                runCatching { client.oc("pty/$id", HttpMethod.Delete, directory = dir); reload() }
-                                current = ptys.firstOrNull { it.status == "running" }?.id
-                                if (current == null) onBack()
-                            }
-                        })
                     }
                 }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black),
-        )
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    settings.javaScriptEnabled = true
-                    settings.allowFileAccess = false
-                    webViewClient = WebViewClient()
-                    addJavascriptInterface(bridge, "Android")
-                    loadUrl("file:///android_asset/term/index.html")
-                    web = this
-                }
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
-        // A plain text box for commands: phone keyboards compose words instead of sending keys, which a terminal
-        // page can miss. Enter sends the line and runs it; empty, it's just Enter (for prompts and pagers).
-        var line by remember { mutableStateOf("") }
-        fun run() { send(line + "\r"); line = "" }
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            androidx.compose.material3.OutlinedTextField(
-                line, { line = it }, singleLine = true,
-                placeholder = { Text("Type a command", fontFamily = Mono) },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
-                    imeAction = androidx.compose.ui.text.input.ImeAction.Send,
-                ),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { run() }),
-                modifier = Modifier.weight(1f),
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+            if (status.isNotBlank()) Text(status, color = Color(0xFFFFB74D), fontFamily = Mono, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).padding(horizontal = 8.dp, vertical = 4.dp))
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(bridge, "Android")
+                        loadUrl("file:///android_asset/term/index.html")
+                        web = this
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             )
-            IconButton(onClick = ::run) { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_left), "Run") }
+            // Swipe the keys left for a text box, like Termux: what the phone's keyboard composes goes in whole.
+            val pager = androidx.compose.foundation.pager.rememberPagerState { 2 }
+            androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth().height(80.dp)) { page ->
+                if (page == 0) ExtraKeys(ctrl, alt, onCtrl = { ctrl = !ctrl }, onAlt = { alt = !alt }, onKey = ::send)
+                else {
+                    var line by remember { mutableStateOf("") }
+                    fun run() { send(line + "\r"); line = "" }
+                    Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            line, { line = it }, singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = Mono, color = Color.White),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { run() }),
+                            decorationBox = { inner ->
+                                Box(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                    if (line.isEmpty()) Text("Text input", color = Color(0xFF757575), fontFamily = Mono)
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = ::run) { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_left), "Run", tint = Color.White) }
+                    }
+                }
+            }
         }
-        ExtraKeys(ctrl, onCtrl = { ctrl = !ctrl }, onKey = ::send)
     }
 }
 
-/** Keys phone keyboards don't have, as the escape sequences a terminal expects. */
 @Composable
-private fun ExtraKeys(ctrl: Boolean, onCtrl: () -> Unit, onKey: (String) -> Unit) {
-    val keys = listOf(
-        "Esc" to "\u001b", "Tab" to "\t", "Ctrl" to "", "↑" to "\u001b[A", "↓" to "\u001b[B", "←" to "\u001b[D", "→" to "\u001b[C",
-        "|" to "|", "~" to "~", "/" to "/", "-" to "-", "Home" to "\u001b[H", "End" to "\u001b[F", "PgUp" to "\u001b[5~", "PgDn" to "\u001b[6~",
-    )
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
+private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(if (selected) Color(0xFF2A2A2A) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        keys.forEach { (label, seq) ->
-            val on = label == "Ctrl" && ctrl
-            Text(
-                label,
-                fontFamily = Mono,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable { if (label == "Ctrl") onCtrl() else onKey(seq) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            )
+        Text(if (number != null) "[$number] ${p.command.ifBlank { "shell" }}" else p.title, color = Color.White, fontFamily = Mono,
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        val sub = if (p.status != "running") "exited" else p.cwd
+        if (sub.isNotBlank()) Text(sub, color = Color(0xFF9E9E9E), fontFamily = Mono, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
+@Composable
+private fun DrawerAction(icon: Int, label: String, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(icon), null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Text(label, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/**
+ * Termux's extra keys, its default two rows: what phone keyboards lack, as the escape sequences a terminal expects.
+ * Ctrl and Alt stick for the next key and light up meanwhile.
+ */
+@Composable
+private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onCtrl: () -> Unit, onAlt: () -> Unit, onKey: (String) -> Unit) {
+    val rows = listOf(
+        listOf("ESC" to "\u001b", "/" to "/", "-" to "-", "HOME" to "\u001b[H", "↑" to "\u001b[A", "END" to "\u001b[F", "PGUP" to "\u001b[5~"),
+        listOf("TAB" to "\t", "CTRL" to "", "ALT" to "", "←" to "\u001b[D", "↓" to "\u001b[B", "→" to "\u001b[C", "PGDN" to "\u001b[6~"),
+    )
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        rows.forEach { row ->
+            Row(Modifier.fillMaxWidth().weight(1f)) {
+                row.forEach { (label, seq) ->
+                    val on = (label == "CTRL" && ctrl) || (label == "ALT" && alt)
+                    Box(
+                        Modifier.weight(1f).fillMaxSize().clickable {
+                            when (label) { "CTRL" -> onCtrl(); "ALT" -> onAlt(); else -> onKey(seq) }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, fontFamily = Mono, style = MaterialTheme.typography.labelLarge,
+                            color = if (on) Color(0xFF80DEEA) else Color.White, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

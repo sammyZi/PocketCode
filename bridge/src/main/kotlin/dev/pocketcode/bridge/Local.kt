@@ -160,16 +160,20 @@ object Local {
         return out.toString()
     }
 
+    /** A diff's file lines: which file, and "/dev/null" before when the edit created it. */
+    fun header(path: String?, created: Boolean) = if (path == null) "" else "--- ${if (created) "/dev/null" else "a/$path"}\n+++ b/$path\n"
+
     /** A Claude Code edit tool's input as a diff: Edit (old/new), MultiEdit (several), Write (the whole new file). */
     fun patchOf(tool: String, input: JsonObject?): String? {
         input ?: return null
         fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+        val path = s(input, "file_path") ?: s(input, "filePath") ?: s(input, "path")
         return when (tool) {
-            "Edit" -> patch(s(input, "old_string") ?: return null, s(input, "new_string") ?: return null)
+            "Edit" -> patch(s(input, "old_string") ?: return null, s(input, "new_string") ?: return null)?.let { header(path, false) + it }
             "MultiEdit" -> (input["edits"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { e ->
                 (e as? JsonObject)?.let { patch(s(it, "old_string").orEmpty(), s(it, "new_string").orEmpty()) }
-            }?.joinToString("")?.ifEmpty { null }
-            "Write" -> patch("", s(input, "content") ?: return null)
+            }?.joinToString("")?.ifEmpty { null }?.let { header(path, false) + it }
+            "Write" -> patch("", s(input, "content") ?: return null)?.let { header(path, true) + it }
             else -> null
         }
     }

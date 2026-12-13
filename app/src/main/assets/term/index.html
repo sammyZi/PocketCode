@@ -34,6 +34,16 @@
   window.reset = () => term.reset();
   window.setFont = (px) => { term.options.fontSize = px; fit.fit(); };
   new ResizeObserver(() => fit.fit()).observe(document.getElementById('t'));
+  // Pinch to change the text size, like Termux.
+  let pinch = null;
+  const gap = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  document.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = { d: gap(e), size: term.options.fontSize }; }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!pinch || e.touches.length !== 2) return;
+    const size = Math.round(Math.min(28, Math.max(7, pinch.size * gap(e) / pinch.d)));
+    if (size !== term.options.fontSize) { term.options.fontSize = size; fit.fit(); }
+  }, { passive: true });
+  document.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; }, { passive: true });
   fit.fit();
   term.focus();
   Android.ready(term.cols, term.rows);
