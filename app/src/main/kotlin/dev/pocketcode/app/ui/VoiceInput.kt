@@ -1,6 +1,13 @@
 package dev.pocketcode.app.ui
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -57,6 +64,65 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 private const val BARS = 36
+private const val RATE = 16_000
+
+/**
+ * The microphone, held by the app for the whole note (Android 13+): 16 kHz mono PCM piped into the speech recogniser,
+ * so the recogniser never opens and closes the mic itself (no beeps, nothing lost between phrases) and the level bars
+ * come from this audio, steady whatever the recogniser is doing.
+ */
+private class Mic private constructor(private val rec: AudioRecord, val source: ParcelFileDescriptor, private val out: java.io.OutputStream) {
+    @Volatile private var on = true
+
+    /** Stops recording; closing the pipe tells the recogniser the note is over. */
+    fun close() { on = false }
+
+    private fun pump(level: (Float) -> Unit) {
+        val buf = ShortArray(RATE / 50) // 20 ms
+        val bytes = ByteArray(buf.size * 2)
+        var n = 0
+        var sum = 0.0
+        try {
+            while (on) {
+                val got = rec.read(buf, 0, buf.size)
+                if (got <= 0) continue
+                for (i in 0 until got) {
+                    val v = buf[i].toInt()
+                    bytes[2 * i] = v.toByte(); bytes[2 * i + 1] = (v shr 8).toByte()
+                    sum += v.toDouble() * v
+                }
+                out.write(bytes, 0, got * 2)
+                n += got
+                if (n >= RATE / 10) { // a bar every 100 ms
+                    val db = 20 * kotlin.math.log10(kotlin.math.sqrt(sum / n).coerceAtLeast(1.0))
+                    level(((db - 35) / 35).toFloat().coerceIn(0.06f, 1f))
+                    n = 0; sum = 0.0
+                }
+            }
+        } catch (_: java.io.IOException) {
+            // The recogniser closed its end.
+        } finally {
+            runCatching { rec.stop() }
+            rec.release()
+            runCatching { out.close() }
+        }
+    }
+
+    companion object {
+        /** Null when the mic can't be opened here; the recogniser then uses the mic itself. */
+        @SuppressLint("MissingPermission") // asked for before the recorder is shown
+        fun start(level: (Float) -> Unit): Mic? = runCatching {
+            val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
+            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return null }
+            val (read, write) = ParcelFileDescriptor.createPipe()
+            val mic = Mic(rec, read, ParcelFileDescriptor.AutoCloseOutputStream(write))
+            rec.startRecording()
+            kotlin.concurrent.thread(name = "mic") { mic.pump(level) }
+            mic
+        }.getOrNull()
+    }
+}
 
 /**
  * Voice typing in the composer, like a voice note: level bars that move with your voice, the words as they're
@@ -76,11 +142,12 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
     val levels = remember { mutableStateListOf<Float>().apply { repeat(BARS) { add(0f) } } }
     fun join(a: String, b: String) = listOf(a, b).filter { it.isNotBlank() }.joinToString(" ")
     var delivered by remember { mutableStateOf(false) }
+    val mic = remember { arrayOfNulls<Mic>(1) } // the app's own mic, while it pipes audio to the recogniser
     fun deliver(text: String) { if (!delivered) { delivered = true; onDone(text.trim(), finishing == true) } }
 
     LaunchedEffect(Unit) { while (true) { delay(1_000); seconds++ } }
     // The final pass on the last phrase normally lands well inside this; don't hang if it never comes.
-    LaunchedEffect(finishing) { if (finishing != null) { delay(1_500); deliver(join(said, partial)) } }
+    LaunchedEffect(finishing) { if (finishing != null) { delay(2_500); deliver(join(said, partial)) } }
 
     DisposableEffect(sr) {
         var live = true
@@ -90,13 +157,25 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
         // Android 13+: one continuous session that hands back a segment at each pause. Restarting after every
         // pause instead replays the "mic on" sound and drops whatever is said while it restarts.
         val segmented = Build.VERSION.SDK_INT >= 33
+        val main = Handler(Looper.getMainLooper())
+        fun bar(l: Float) { levels.removeAt(0); levels.add(l) }
+        if (segmented) mic[0] = Mic.start { l -> main.post { if (live) bar(l) } }
         fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .apply {
-                if (segmented) {
+                val own = mic[0]
+                if (segmented && own != null) {
+                    // One session that lasts exactly as long as the piped audio: it ends when the app closes the mic.
+                    putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, own.source)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                } else if (segmented) {
                     putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15 * 60_000L) // until you stop it
                     // Punctuation and capitals, tuned for accuracy over speed.
@@ -121,7 +200,7 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { error = null }
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) { levels.removeAt(0); levels.add(((rmsdB + 2f) / 12f).coerceIn(0.06f, 1f)) }
+            override fun onRmsChanged(rmsdB: Float) { if (mic[0] == null) bar(((rmsdB + 2f) / 12f).coerceIn(0.06f, 1f)) }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partialResults: Bundle?) { best(partialResults).takeIf { it.isNotBlank() }?.let { partial = it; failures = 0 } }
@@ -138,6 +217,11 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
                 if (finishing != null) deliver(join(said, partial)) else restart()
             }
             override fun onError(code: Int) {
+                // The recogniser wouldn't take the app's audio: hand it the mic the old way.
+                if (mic[0] != null && finishing == null && code != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    mic[0]?.close(); mic[0] = null
+                    return restart(300).let { }
+                }
                 when (code) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         if (finishing != null) deliver(join(said, partial)) else retry()
@@ -155,12 +239,19 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         sr.startListening(intent())
-        onDispose { live = false; sr.destroy() }
+        // The recogniser has its own copy of the pipe's read end now; when it lets go, the mic thread stops.
+        mic[0]?.source?.let { runCatching { it.close() } }
+        onDispose { live = false; mic[0]?.close(); sr.destroy() }
     }
 
     fun finish(send: Boolean) {
         finishing = send
-        if (partial.isBlank()) deliver(said) else sr.stopListening() // let the recogniser settle the last phrase
+        val own = mic[0]
+        when {
+            own != null -> own.close() // the pipe closes; the recogniser settles the rest and ends the session
+            partial.isBlank() -> deliver(said)
+            else -> sr.stopListening() // let the recogniser settle the last phrase
+        }
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {

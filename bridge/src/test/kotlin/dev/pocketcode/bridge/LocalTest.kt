@@ -33,5 +33,14 @@ class LocalTest {
         assertEquals(1, (Local.handle("find", mapOf("pattern" to "hello"), "", repo.path) as JsonArray).size)
         assertEquals("src/new.kt", (Local.handle("find/file", mapOf("query" to "new"), "", repo.path) as JsonArray).single().jsonPrimitive.content)
         assertTrue(runCatching { Local.handle("file/content", mapOf("path" to "../../etc/passwd"), "", repo.path) }.isFailure)
+
+        // A worktree: its own folder and branch, then a commit there.
+        val wt = Local.worktree(repo.path)
+        assertTrue(File(wt, "a.txt").exists())
+        File(wt, "c.txt").writeText("new\n")
+        val r = Local.commit(wt, """{"message":"Add c","push":false}""")
+        assertTrue(r["branch"]!!.jsonPrimitive.content.startsWith("claude/pocket-"))
+        assertTrue(Local.diff(wt).isEmpty())
+        assertTrue(runCatching { Local.commit(wt, """{"message":" "}""") }.isFailure)
     }
 }

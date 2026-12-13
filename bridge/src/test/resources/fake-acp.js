@@ -12,6 +12,14 @@ rl.on("line", (line) => {
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "earlier " }, messageId: "a0" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" }, messageId: "a0" });
     send({ id: m.id, result: { modes: { currentModeId: "auto", availableModes: [{ id: "default", name: "Manual" }, { id: "auto", name: "Auto" }] }, configOptions: [{ id: "model", options: [{ value: "default", name: "Default" }, { value: "haiku", name: "Haiku" }] }] } });
+  } else if (m.method === "session/prompt" && m.params.prompt[0].text === "ask me") {
+    promptId = m.id;
+    send({ id: "el-1", method: "elicitation/create", params: { mode: "form", sessionId: "s1", message: "Which database?", requestedSchema: { type: "object", properties: {
+      question_0: { type: "string", title: "Database", oneOf: [{ const: "Postgres", title: "Postgres" }, { const: "SQLite", title: "SQLite", description: "file-based" }] },
+      question_0_custom: { type: "string", title: "Other" } } } } });
+  } else if (m.id === "el-1") {
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Got " + JSON.stringify(m.result) }, messageId: "a2" });
+    send({ id: promptId, result: { stopReason: "end_turn" } });
   } else if (m.method === "session/prompt") {
     promptId = m.id;
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Need to list files" } });

@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.pocketcode.app.ImageItem
 import dev.pocketcode.app.AgentMode
+import dev.pocketcode.app.ConfigOption
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import dev.chrisbanes.haze.hazeSource
@@ -234,7 +236,7 @@ fun ChatScreen(
                             if (!online) link.label() else {
                                 // The project folder, so it's clear which project this chat works in.
                                 val folder = sessions.firstOrNull { it.id == sessionId }?.directory.orEmpty().trimEnd('/', '\\').substringAfterLast('\\').substringAfterLast('/')
-                                if (claude) listOf("Claude Code", folder).filter { it.isNotEmpty() }.joinToString(" · ")
+                                if (claude) listOf("Claude Code", folder, chat.context?.let { (u, s) -> "${u * 100 / s.coerceAtLeast(1)}% context" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
                                 else listOf(folder, client.server.name).filter { it.isNotEmpty() }.joinToString(" · ")
                             },
                             style = MaterialTheme.typography.labelMedium,
@@ -305,7 +307,7 @@ fun ChatScreen(
                         model = choice?.let { c -> client.models.value.firstOrNull { it.providerId == c.providerId && it.modelId == c.modelId }?.name ?: c.modelId },
                         agent = if (claude) chat.modes.firstOrNull { it.id == chat.mode }?.name ?: chat.mode?.let { "Manual" }
                             else agent ?: agents.firstOrNull()?.name ?: "build",
-                        commands = if (claude) emptyList() else builtinCommands + commands,
+                        commands = if (claude) chat.commands else builtinCommands + commands,
                         shellPrefix = !claude,
                         enabled = online,
                         busy = chat.busy,
@@ -352,7 +354,7 @@ fun ChatScreen(
             onDismiss = { sheet = null },
         ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
-        "modes" -> ModeSheet(chat.modes, chat.mode) { picked ->
+        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { id, v -> act { client.setConfig(sessionId, id, v) } }) { picked ->
             sheet = null
             if (picked != null && picked != chat.mode) act { client.setMode(sessionId, picked) }
         }
@@ -859,7 +861,26 @@ private val ClaudeOrange = Color(0xFFD97757)
 /** Claude Code's permission modes, as Claude Code Desktop offers them under the prompt. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModeSheet(modes: List<AgentMode>, current: String?, onPick: (String?) -> Unit) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
+private fun ModeSheet(
+    modes: List<AgentMode>, current: String?, config: List<ConfigOption>, context: Pair<Long, Long>?,
+    onConfig: (String, String) -> Unit, onPick: (String?) -> Unit,
+) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
+    val cs = MaterialTheme.colorScheme
+    // How full the context is, like Claude Code's context indicator.
+    context?.let { (used, size) ->
+        val f = (used.toFloat() / size).coerceIn(0f, 1f)
+        Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+            Text("Context  ${(f * 100).toInt()}%  ·  ${used / 1000}k of ${size / 1000}k tokens", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
+        }
+    }
+    // Effort, fast mode and the rest: one row of choices each.
+    config.forEach { o ->
+        Text(o.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = Space.l, end = Space.l, top = Space.m))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            o.options.forEach { c -> FilterChip(c.value == o.currentValue, { onConfig(o.id, c.value) }, label = { Text(c.name) }) }
+        }
+    }
     Text("Permission mode", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
     if (modes.isEmpty()) Text("Waiting for Claude Code…", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn(Modifier.padding(bottom = Space.l)) {

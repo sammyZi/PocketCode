@@ -38,6 +38,10 @@ data class ChatState(
     /** Claude Code only: the session's permission mode and the ones it offers. */
     val mode: String? = null,
     val modes: List<AgentMode> = emptyList(),
+    /** Claude Code: effort, fast mode and other settings; its slash commands; context window used of size. */
+    val config: List<ConfigOption> = emptyList(),
+    val commands: List<OcCommand> = emptyList(),
+    val context: Pair<Long, Long>? = null,
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -68,6 +72,9 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
                 mode = p["modeId"]?.jsonPrimitive?.content,
                 modes = p["modes"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(AgentMode.serializer()), it) } ?: modes,
             )
+            "claude.config" -> copy(config = p["options"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(ConfigOption.serializer()), it) } ?: config)
+            "claude.commands" -> copy(commands = p["commands"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(OcCommand.serializer()), it) } ?: commands)
+            "claude.context" -> copy(context = (p["used"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L) to (p["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L))
             "todo.updated" -> copy(todos = p["todos"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(Todo.serializer()), it) } ?: todos)
             else -> this
         }

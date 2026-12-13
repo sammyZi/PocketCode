@@ -1,5 +1,10 @@
 package dev.pocketcode.app.ui
 
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -66,6 +71,9 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     var working by remember { mutableStateOf<List<FileDiff>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf(false) }
+    var committing by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf<String?>(null) }
+    val folder = if (git) client.info?.defaultDirectory else client.dirOf(sessionId)
     val scope = rememberCoroutineScope()
     suspend fun fetch(route: String, dir: String?) = client.oc(route, directory = dir).jsonArray.map { it.jsonObject }.map {
         FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
@@ -82,7 +90,13 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text(if (git) "Uncommitted changes" else "Changed files") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-                actions = { if (git && !client.server.direct) TextButton(onClick = { applying = true }) { Text("Apply patch") } },
+                actions = {
+                    if (git && !client.server.direct) TextButton(onClick = { applying = true }) { Text("Apply patch") }
+                    // Commit from the phone, like Claude Code's commit button: a message, and push if you like.
+                    if (!client.server.direct && diff.isNotEmpty()) androidx.compose.material3.FilledTonalButton(onClick = { committing = true }, Modifier.padding(end = Space.s)) {
+                        Icon(painterResource(Lucide.drawable.lucide_ic_git_commit_horizontal), null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Commit")
+                    }
+                },
             )
         },
     ) { pad ->
@@ -95,6 +109,24 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
                 items(diff, key = { it.path }) { FileCard(it, expandedByDefault = diff.size == 1) }
             }
         }
+    }
+    if (committing) CommitDialog(diff.size, onDismiss = { committing = false }) { message, push ->
+        committing = false
+        scope.launch {
+            runCatching {
+                val r = client.oc("vcs/commit", HttpMethod.Post, buildJsonObject { put("message", message); put("push", push) }, folder).jsonObject
+                done = "Committed ${r.str("commit")} on ${r.str("branch")}" + when {
+                    r.str("pushed") == "true" -> ", pushed"
+                    r.str("pushError") != null -> ". Push failed: ${r.str("pushError")}"
+                    else -> ""
+                }
+                working = emptyList()
+                runCatching { if (git) load() else working = fetch("session/$sessionId/diff", folder) }
+            }.onFailure { error = it.message }
+        }
+    }
+    done?.let { msg ->
+        AlertDialog(onDismissRequest = { done = null }, title = { Text("Done") }, text = { Text(msg) }, confirmButton = { TextButton(onClick = { done = null }) { Text("OK") } })
     }
     if (applying) PromptDialog("Apply a patch", "Paste a unified diff (git apply format)", "Apply", mono = true, onDismiss = { applying = false }) { patch ->
         applying = false
@@ -157,4 +189,26 @@ private fun annotate(sign: String, l: DiffLine, strong: Color): AnnotatedString 
         withStyle(SpanStyle(background = strong)) { append(l.text.substring(hl.first, hl.last + 1)) }
         append(l.text.substring(hl.last + 1))
     }
+}
+
+/** The commit pop-up: a message, and whether to push the branch afterwards. */
+@Composable
+private fun CommitDialog(files: Int, onDismiss: () -> Unit, onCommit: (String, Boolean) -> Unit) {
+    var message by remember { mutableStateOf("") }
+    var push by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Commit $files ${if (files == 1) "file" else "files"}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                OutlinedTextField(message, { message = it }, label = { Text("Commit message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().clickable { push = !push }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Push after committing", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    androidx.compose.material3.Switch(push, { push = it })
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = message.isNotBlank(), onClick = { onCommit(message.trim(), push) }) { Text(if (push) "Commit and push" else "Commit") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

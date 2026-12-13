@@ -121,9 +121,12 @@ object CommandType {
     const val APPROVAL_RESPOND = "approval.respond"
     /** Claude Code: switch the session's permission mode (default, acceptEdits, plan, auto, bypassPermissions). */
     const val SET_MODE = "session.mode"
+    const val SET_CONFIG = "session.config"
 }
 
 @Serializable data class SetMode(val modeId: String)
+/** A Claude Code session setting other than model and mode: effort, fast mode, … */
+@Serializable data class SetConfig(val configId: String, val value: String)
 
 @Serializable data class Resume(val lastEventId: Long, val epoch: String? = null)
 
@@ -140,7 +143,8 @@ object CommandType {
 data class SessionInfo(val id: String, val title: String, val directory: String, val updatedAt: Long, val agent: String = "opencode")
 
 /** [agent]: "opencode" (default) or "claude", from [BridgeInfo.agents]. */
-@Serializable data class CreateSession(val title: String? = null, val directory: String? = null, val agent: String? = null)
+/** [worktree]: start it in a new git worktree of the folder's repository (its own branch and files), like Claude Code. */
+@Serializable data class CreateSession(val title: String? = null, val directory: String? = null, val agent: String? = null, val worktree: Boolean = false)
 
 @Serializable data class RenameSession(val title: String)
 

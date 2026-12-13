@@ -97,6 +97,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         live += id
         options(r)
         modes(id, r)
+        config(id, r)
         // Remote sessions ask before shell and writes (PRD §13): Manual mode, whatever Claude Code defaults to.
         runCatching { setMode(id, "default") }
         title?.let { t -> runCatching { request("session/set_title", buildJsonObject { put("sessionId", id); put("title", t) }) } }
@@ -104,6 +105,38 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     }
 
     /** Switches the permission mode; phones hear it as a "claude.mode" event. */
+    /** Sets one of the session's settings (effort, fast mode, …) and passes the new values on. */
+    suspend fun setConfig(id: String, configId: String, value: String) {
+        load(id)
+        val r = request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", configId); put("value", value) })
+        config(id, r)
+    }
+
+    /**
+     * The session's settings other than model and mode, which have their own pickers: effort, fast mode and the like,
+     * as Claude Code lists them (each with its choices and current value).
+     */
+    private suspend fun config(id: String, r: JsonObject) {
+        val all = r["configOptions"]?.jsonArray?.map { it.jsonObject } ?: return
+        publish(id, Draft(id, EventType.OC_EVENT, buildJsonObject {
+            put("type", "claude.config")
+            putJsonObject("properties") {
+                put("sessionID", id)
+                putJsonArray("options") {
+                    all.filter { it.str("id") !in setOf("model", "mode") && it.str("type") != "boolean" }.forEach { o ->
+                        add(buildJsonObject {
+                            put("id", o.str("id")); put("name", o.str("name") ?: o.str("id"))
+                            put("currentValue", o.str("currentValue"))
+                            putJsonArray("options") {
+                                o["options"]?.jsonArray.orEmpty().forEach { c -> c.jsonObject.let { add(buildJsonObject { put("value", it.str("value")); put("name", it.str("name") ?: it.str("value")) }) } }
+                            }
+                        })
+                    }
+                }
+            }
+        }), "config")
+    }
+
     suspend fun setMode(id: String, modeId: String) {
         load(id)
         request("session/set_mode", buildJsonObject { put("sessionId", id); put("modeId", modeId) })
@@ -252,6 +285,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             val r = request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} })
             options(r)
             modes(id, r)
+            config(id, r)
             publishDiff(id)
             live += id
             size?.let { synced[id] = it; offsets[id] = it }
@@ -310,7 +344,12 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         call(w, "initialize", buildJsonObject {
             put("protocolVersion", 1)
             // No file or terminal access offered: Claude Code uses its own tools, and asks the phone before running them.
-            putJsonObject("clientCapabilities") { putJsonObject("fs") { put("readTextFile", false); put("writeTextFile", false) }; put("terminal", false) }
+            putJsonObject("clientCapabilities") {
+                putJsonObject("fs") { put("readTextFile", false); put("writeTextFile", false) }
+                put("terminal", false)
+                // Claude's AskUserQuestion tool is on only for clients that can show a form.
+                putJsonObject("elicitation") { putJsonObject("form") {} }
+            }
             putJsonObject("clientInfo") { put("name", "pocketcode-bridge"); put("version", VERSION) }
         })
         w
@@ -343,6 +382,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 if (err != null) call.completeExceptionally(IOException(err.str("message") ?: "Claude Code error")) else call.complete(m["result"] ?: JsonObject(emptyMap()))
             }
             method == "session/request_permission" && id != null -> m.obj("params")?.let { permission(id, it) }
+            method == "elicitation/create" && id != null -> m.obj("params")?.let { form(id, it) }
             id != null -> write(writer(), buildJsonObject {
                 put("jsonrpc", "2.0"); put("id", id)
                 putJsonObject("error") { put("code", -32601); put("message", "$method is not offered by PocketCode") }
@@ -366,11 +406,99 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         }
         val options = p["options"]?.jsonArray ?: JsonArray(emptyList())
         val kinds = options.mapNotNull { it.jsonObject.str("kind") }
+        // Leaving plan mode offers several kinds of "yes" (auto mode, bypass, accept edits, approve each edit): ask with
+        // Claude's own choices, under the plan, instead of a generic Allow that could pick one silently.
+        val plan = input?.str("plan")
+        if (plan != null || options.size > 3) {
+            val qid = "claude-q-${System.nanoTime()}"
+            val names = options.map { it.jsonObject.str("name").orEmpty() }
+            forms[qid] = Form(sid, rpcId, emptyList(), options)
+            return publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+                put("type", "question.asked")
+                putJsonObject("properties") {
+                    put("id", qid); put("sessionID", sid)
+                    putJsonArray("questions") {
+                        add(buildJsonObject {
+                            put("question", plan ?: call?.str("title") ?: "Continue?")
+                            put("header", call?.str("title") ?: "Ready to code?")
+                            putJsonArray("options") { names.forEach { n -> add(buildJsonObject { put("label", n) }) } }
+                            put("custom", false)
+                        })
+                    }
+                }
+            }), "q:$qid")
+        }
         val approvalId = "claude-${(rpcId as? JsonPrimitive)?.contentOrNull}-${System.nanoTime()}"
         val shown = listOfNotNull(Decision.ONCE, Decision.ALWAYS.takeIf { "allow_always" in kinds }, Decision.REJECT)
         asks[approvalId] = Ask(sid, rpcId, options)
         val d = Draft(sid, EventType.APPROVAL_REQUESTED, toData(ApprovalRequested(approvalId, kind, title, detail, classifyRisk(kind, detail), call?.str("title"), shown)))
         publish(sid, d, "ask:$approvalId")
+    }
+
+    /** A form Claude is waiting on: AskUserQuestion fields ([fields]: key, its "Other" key, multi-select), or a plan approval ([choices]). */
+    private data class Form(val sessionId: String, val rpcId: JsonElement, val fields: List<Triple<String, String, Boolean>>, val choices: JsonArray? = null)
+    private val forms = ConcurrentHashMap<String, Form>()
+
+    fun asking(id: String) = forms.containsKey(id)
+
+    /** Claude's AskUserQuestion, as the app's question card: one card, a question per field, "Other" as free text. */
+    private suspend fun form(rpcId: JsonElement, p: JsonObject) {
+        val sid = p.str("sessionId") ?: return
+        val props = p.obj("requestedSchema")?.obj("properties") ?: return
+        val keys = props.keys.filter { !it.endsWith("_custom") }
+        val qid = "claude-q-${System.nanoTime()}"
+        forms[qid] = Form(sid, rpcId, keys.map { k -> Triple(k, "${k}_custom", props.obj(k)?.str("type") == "array") })
+        publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+            put("type", "question.asked")
+            putJsonObject("properties") {
+                put("id", qid); put("sessionID", sid)
+                putJsonArray("questions") {
+                    keys.forEach { k ->
+                        val f = props.obj(k) ?: return@forEach
+                        val opts = (f["oneOf"] ?: f.obj("items")?.get("anyOf"))?.jsonArray.orEmpty().map { it.jsonObject }
+                        add(buildJsonObject {
+                            put("question", f.str("description") ?: p.str("message").orEmpty())
+                            put("header", f.str("title").orEmpty())
+                            putJsonArray("options") { opts.forEach { o -> add(buildJsonObject { put("label", o.str("title") ?: o.str("const").orEmpty()); put("description", o.str("description").orEmpty()) }) } }
+                            put("multiple", f.str("type") == "array")
+                            put("custom", props.containsKey("${k}_custom"))
+                        })
+                    }
+                }
+            }
+        }), "q:$qid")
+    }
+
+    /** The phone's answer to a question card: one list of picked labels (or typed text) per question; null = skipped. */
+    suspend fun answerForm(qid: String, answers: List<List<String>>?) {
+        val f = forms.remove(qid) ?: return
+        synchronized(transcript) { transcript[f.sessionId]?.remove("q:$qid") }
+        val choices = f.choices
+        if (choices != null) {
+            // Plan approval: the picked choice's option, or "keep planning" when skipped.
+            val picked = answers?.firstOrNull()?.firstOrNull()
+            val option = choices.map { it.jsonObject }.let { os -> os.firstOrNull { it.str("name") == picked } ?: os.firstOrNull { it.str("kind")?.startsWith("reject") == true } }
+            answer(Ask(f.sessionId, f.rpcId, choices), buildJsonObject {
+                if (option == null) put("outcome", "cancelled") else { put("outcome", "selected"); put("optionId", option.str("optionId")) }
+            })
+        } else write(writer(), buildJsonObject {
+            put("jsonrpc", "2.0"); put("id", f.rpcId)
+            putJsonObject("result") {
+                if (answers == null) put("action", "decline") else {
+                    put("action", "accept")
+                    putJsonObject("content") {
+                        f.fields.forEachIndexed { i, (key, custom, multi) ->
+                            val picked = answers.getOrNull(i).orEmpty()
+                            if (picked.isEmpty()) return@forEachIndexed
+                            // ponytail: a typed answer that equals an option label counts as that option
+                            if (multi) putJsonArray(key) { picked.forEach { add(JsonPrimitive(it)) } } else put(key, picked.first())
+                            if (!multi && picked.size > 1) put(custom, picked.drop(1).joinToString(", "))
+                        }
+                    }
+                }
+            }
+        })
+        emit(Draft(f.sessionId, EventType.OC_EVENT, buildJsonObject { put("type", "question.replied"); putJsonObject("properties") { put("requestID", qid) } }))
     }
 
     private suspend fun update(sid: String, u: JsonObject) {
@@ -421,7 +549,24 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             "usage_update" -> {
                 u.obj("_meta")?.str("_claude/model")?.let { model[sid] = it }
                 (u.obj("cost")?.get("amount") as? JsonPrimitive)?.doubleOrNull?.let { cost[sid] = it }
+                // How full the context window is, for the chat's header.
+                val used = (u["used"] as? JsonPrimitive)?.longOrNull
+                val size = (u["size"] as? JsonPrimitive)?.longOrNull
+                if (used != null && size != null && size > 0) publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+                    put("type", "claude.context"); putJsonObject("properties") { put("sessionID", sid); put("used", used); put("size", size) }
+                }), "context")
             }
+            "config_option_update" -> config(sid, u)
+            // Claude Code's slash commands (its own, the project's and plugins'), for the composer's / list.
+            "available_commands_update" -> publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+                put("type", "claude.commands")
+                putJsonObject("properties") {
+                    put("sessionID", sid)
+                    putJsonArray("commands") {
+                        u["availableCommands"]?.jsonArray.orEmpty().forEach { c -> c.jsonObject.let { add(buildJsonObject { put("name", it.str("name")); put("description", it.str("description")) }) } }
+                    }
+                }
+            }), "commands")
         }
     }
 

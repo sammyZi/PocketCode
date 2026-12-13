@@ -675,13 +675,13 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     /** Which apps this computer runs (OpenCode 2 directly: just OpenCode). */
     val apps: List<String> get() = info?.agents?.ifEmpty { null } ?: listOf("opencode")
 
-    suspend fun create(title: String?, directory: String?, agent: String? = null): SessionInfo = if (direct) {
+    suspend fun create(title: String?, directory: String?, agent: String? = null, worktree: Boolean = false): SessionInfo = if (direct) {
         OpenCode2.session(api("session", HttpMethod.Post, buildJsonObject {
             title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
             directory?.takeIf { it.isNotBlank() }?.let { d -> put("location", buildJsonObject { put("directory", d) }) }
         }).data.jsonObject).also { refreshQuietly() }
     } else
-        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }, agent))).also { s ->
+        post<SessionInfo>("/sessions", ProtocolJson.encodeToString(CreateSession(title?.ifBlank { null }, directory?.ifBlank { null }, agent, worktree))).also { s ->
             refreshQuietly()
             // Claude Code lists a session only once it has a message: keep the new one listed (and known as Claude's).
             if (sessions.value.none { it.id == s.id }) sessions.update { listOf(s) + it }
@@ -725,6 +725,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     /** Claude Code sessions (through the bridge): switch the permission mode. */
     suspend fun setMode(sessionId: String, modeId: String) =
         send(Command(CommandType.SET_MODE, sessionId, toData(dev.pocketcode.protocol.SetMode(modeId))))
+
+    /** Claude Code sessions: change a setting such as effort or fast mode. */
+    suspend fun setConfig(sessionId: String, configId: String, value: String) =
+        send(Command(CommandType.SET_CONFIG, sessionId, toData(dev.pocketcode.protocol.SetConfig(configId, value))))
 
     suspend fun interrupt(sessionId: String) =
         if (direct) { api("session/$sessionId/interrupt", HttpMethod.Post); Unit } else send(Command(CommandType.INTERRUPT, sessionId))

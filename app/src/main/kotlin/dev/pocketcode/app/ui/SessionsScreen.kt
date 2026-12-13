@@ -258,9 +258,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 
     if (creating) {
-        NewSessionDialog(clients, filter, onDismiss = { creating = false }) { c, title, dir, agent ->
+        NewSessionDialog(clients, filter, onDismiss = { creating = false }) { c, title, dir, agent, worktree ->
             creating = false
-            act { onOpen(c.server.id, c.create(title, dir, agent).id) }
+            act { onOpen(c.server.id, c.create(title, dir, agent, worktree).id) }
         }
     }
     renaming?.let { r ->
@@ -469,7 +469,8 @@ private fun markdown(title: String, chat: ChatState): String = buildString {
 private fun fileName(title: String) = title.ifBlank { "session" }.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().take(60).ifBlank { "session" }
 
 @Composable
-private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?) -> Unit) {
+private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?, Boolean) -> Unit) {
+    var worktree by remember { mutableStateOf(false) }
     var client by remember { mutableStateOf(clients.firstOrNull { filter in it.apps } ?: clients.first()) }
     var agent by remember(client) { mutableStateOf(filter.takeIf { it in client.apps } ?: client.apps.first()) }
     var title by remember { mutableStateOf("") }
@@ -501,9 +502,17 @@ private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDism
                 }
                 OutlinedTextField(title, { title = it }, label = { Text("Title (optional)") }, singleLine = true)
                 OutlinedTextField(dir, { dir = it }, label = { Text("Folder on the computer") }, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono))
+                // Like Claude Code: the session gets its own branch and copy of the files, so parallel sessions don't collide.
+                if (!client.server.direct) Row(Modifier.fillMaxWidth().clickable { worktree = !worktree }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("New worktree", style = MaterialTheme.typography.bodyLarge)
+                        Text("Its own branch and files, apart from your other sessions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(worktree, { worktree = it })
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(client, title, dir, agent.takeIf { it != "opencode" }) }) { Text("Start") } },
+        confirmButton = { TextButton(onClick = { onCreate(client, title, dir, agent.takeIf { it != "opencode" }, worktree) }) { Text("Start") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

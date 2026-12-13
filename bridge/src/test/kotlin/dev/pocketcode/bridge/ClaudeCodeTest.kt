@@ -13,6 +13,9 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -58,6 +61,27 @@ class ClaudeCodeTest {
         assertTrue(texts[1].reasoning)
         assertTrue(drafts.any { it.type == EventType.APPROVAL_RESOLVED })
         assertTrue(drafts.any { it.type == EventType.MESSAGE_FINAL })
+    }
+}
+
+/** Claude's AskUserQuestion arrives as a question card and the phone's pick goes back as the form's answer. */
+class AskTest {
+    @Test
+    fun questionCardRoundTrip() = runBlocking {
+        val node = listOf("node", File(javaClass.getResource("/fake-acp.js")!!.toURI()).path)
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(node, File.createTempFile("claude", ".log")) { drafts += it }
+        cc.sessions()
+        cc.prompt("s1", "ask me", null, emptyList())
+        withTimeout(10_000) { while (drafts.none { it.data["type"].toString() == "\"question.asked\"" }) delay(50) }
+        val q = drafts.first { it.data["type"].toString() == "\"question.asked\"" }.data["properties"]!!.jsonObject
+        val first = q["questions"]!!.jsonArray.single().jsonObject
+        assertEquals("Which database?", first["question"]!!.jsonPrimitive.content)
+        assertEquals(listOf("Postgres", "SQLite"), first["options"]!!.jsonArray.map { it.jsonObject["label"]!!.jsonPrimitive.content })
+        cc.answerForm(q["id"]!!.jsonPrimitive.content, listOf(listOf("SQLite")))
+        withTimeout(10_000) { while (drafts.none { it.type == EventType.MESSAGE_DELTA && it.data["text"].toString().contains("Got") }) delay(50) }
+        val got = drafts.last { it.type == EventType.MESSAGE_DELTA && it.data["text"].toString().contains("Got") }.data["text"]!!.jsonPrimitive.content
+        assertEquals("""Got {"action":"accept","content":{"question_0":"SQLite"}}""", got)
     }
 }
 

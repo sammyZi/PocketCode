@@ -92,6 +92,49 @@ object Local {
         return files + untracked
     }
 
+    /**
+     * A new worktree of [folder]'s repository, Claude Code style: `.claude/worktrees/<name>` on a new branch
+     * `claude/<name>` from the current commit. Returns its folder.
+     */
+    fun worktree(folder: String): String {
+        val root = git(File(folder), listOf("rev-parse", "--show-toplevel"))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("$folder isn't in a git repository, so it can't have a worktree")
+        val name = "pocket-" + java.lang.Long.toString(System.currentTimeMillis() % 2_176_782_336L, 36)
+        val path = File(root, ".claude/worktrees/$name")
+        // stderr is what explains a refusal (no commits yet, branch exists): keep it for the error.
+        val p = ProcessBuilder("git", "-C", root, "worktree", "add", "-b", "claude/$name", path.path).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        check(p.waitFor(60, TimeUnit.SECONDS) && p.exitValue() == 0) { "Couldn't make a worktree: ${out.trim().lines().lastOrNull().orEmpty()}" }
+        return path.canonicalPath
+    }
+
+    /**
+     * Commits everything changed in [folder] with the message in [body] (`{"message", "push"}`); pushes the branch
+     * when asked (setting its upstream the first time). Returns what happened, for the phone to show.
+     */
+    fun commit(folder: String, body: String): JsonObject {
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(body) as JsonObject
+        val message = (o["message"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        require(message.isNotEmpty()) { "Write a commit message" }
+        val push = (o["push"] as? JsonPrimitive)?.content == "true"
+        val root = File(folder)
+        fun run(vararg args: String): String {
+            val p = ProcessBuilder(listOf("git", "-C", root.path) + args).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            check(p.waitFor(120, TimeUnit.SECONDS) && p.exitValue() == 0) { out.lines().lastOrNull { it.isNotBlank() } ?: "git ${args.first()} failed" }
+            return out
+        }
+        run("add", "-A")
+        run("commit", "-m", message)
+        val hash = run("rev-parse", "--short", "HEAD")
+        val branch = run("rev-parse", "--abbrev-ref", "HEAD")
+        val pushed = if (push) runCatching { run("push", "-u", "origin", "HEAD") }.exceptionOrNull()?.message else null
+        return buildJsonObject {
+            put("commit", hash); put("branch", branch); put("pushed", push && pushed == null)
+            pushed?.let { put("pushError", it) }
+        }
+    }
+
     private fun numstat(root: File): Map<String, Pair<Int, Int>> =
         (git(root, listOf("diff", "HEAD", "--numstat")) ?: git(root, listOf("diff", "--numstat"))).orEmpty().lines().mapNotNull { l ->
             val p = l.split('\t'); if (p.size < 3) null else p[2] to ((p[0].toIntOrNull() ?: 0) to (p[1].toIntOrNull() ?: 0))

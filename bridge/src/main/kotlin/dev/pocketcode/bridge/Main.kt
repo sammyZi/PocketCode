@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.sync.Mutex
@@ -212,8 +213,9 @@ fun main(args: Array<String>) {
             post("/sessions") {
                 authed(pairing) {
                     val req = call.body(CreateSession.serializer())
-                    val s = if (req.agent == ClaudeCode.AGENT) (claude ?: error("Claude Code isn't on this bridge")).create(req.directory ?: dir, req.title)
-                        else oc.createSession(req.directory ?: dir, req.title)
+                    val folder = (req.directory ?: dir).let { if (req.worktree) Local.worktree(it) else it }
+                    val s = if (req.agent == ClaudeCode.AGENT) (claude ?: error("Claude Code isn't on this bridge")).create(folder, req.title)
+                        else oc.createSession(folder, req.title)
                     call.json(dev.pocketcode.protocol.SessionInfo.serializer(), s)
                 }
             }
@@ -272,6 +274,21 @@ fun main(args: Array<String>) {
                     authed(pairing) {
                         // Not "path": OpenCode routes take a ?path= query parameter, and Ktor merges both into call.parameters.
                         val path = call.pathParameters.getAll("ocPath").orEmpty().joinToString("/")
+                        // Commit (and push) from the phone, on any bridge: git on this computer, in a folder it knows.
+                        if (path == "vcs/commit") {
+                            val q = call.request.queryParameters["directory"]
+                            val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                            val res = runCatching { Local.commit(folder, call.receiveText()) }
+                                .getOrElse { return@authed call.respondText(it.message ?: "Commit failed", status = HttpStatusCode.BadRequest) }
+                            return@authed call.respondText(res.toString(), ContentType.Application.Json)
+                        }
+                        // Claude Code's question cards are answered the way OpenCode's are.
+                        Regex("question/([^/]+)/(reply|reject)").matchEntire(path)?.takeIf { claude?.asking(it.groupValues[1]) == true }?.let { m ->
+                            val answers = if (m.groupValues[2] == "reject") null else
+                                (ProtocolJson.parseToJsonElement(call.receiveText()) as JsonObject)["answers"]?.jsonArray?.map { a -> a.jsonArray.map { it.jsonPrimitive.content } }.orEmpty()
+                            claude!!.answerForm(m.groupValues[1], answers)
+                            return@authed call.respondText("true", ContentType.Application.Json)
+                        }
                         // No OpenCode here (a Claude Code bridge): files and git come from this computer's disk.
                         if ("opencode" !in agents) {
                             val q = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
@@ -353,6 +370,7 @@ private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd:
         // A card whose ask is gone (turn stopped, bridge restarted): just take it off the phone.
         CommandType.APPROVAL_RESPOND -> cmd.payload<ApprovalRespond>().let { if (!claude.reply(it.approvalId, it.decision)) claude.resolved(sid, it.approvalId) }
         CommandType.SET_MODE -> claude.setMode(sid, cmd.payload<dev.pocketcode.protocol.SetMode>().modeId)
+        CommandType.SET_CONFIG -> cmd.payload<dev.pocketcode.protocol.SetConfig>().let { claude.setConfig(sid, it.configId, it.value) }
         else -> Unit
     }
     when (cmd.type) {
