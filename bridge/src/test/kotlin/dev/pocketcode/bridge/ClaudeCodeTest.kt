@@ -103,6 +103,23 @@ class SteerForkQuotaTest {
     }
 }
 
+/** Claude's background work: listed with its progress, then stopped from the phone. */
+class BackgroundTaskTest {
+    @Test
+    fun listAndStop() = runBlocking {
+        val node = listOf("node", File(javaClass.getResource("/fake-acp.js")!!.toURI()).path)
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(node, File.createTempFile("claude", ".log")) { drafts += it }
+        cc.sessions()
+        cc.prompt("s1", "in background", null, emptyList())
+        fun tasks() = drafts.last { it.data["type"]?.jsonPrimitive?.content == "claude.tasks" }.data["properties"]!!.jsonObject["tasks"]!!.jsonArray[0].jsonObject
+        withTimeout(10_000) { while (drafts.none { it.data["type"]?.jsonPrimitive?.content == "claude.tasks" && "summary" in it.data.toString() }) delay(50) }
+        assertEquals(listOf("npm run dev", "running", "listening on 5173"), listOf("description", "state", "summary").map { tasks()[it]!!.jsonPrimitive.content })
+        assertEquals("true", cc.stopTask("s1", "bg1")["stopped"]!!.jsonPrimitive.content)
+        withTimeout(10_000) { while (tasks()["state"]!!.jsonPrimitive.content != "stopped") delay(50) }
+    }
+}
+
 /** Lines Claude Desktop writes to a session's transcript, as the bridge passes them on while following it. */
 class FollowTest {
     @Test
@@ -179,7 +196,7 @@ class ClaudeCodeLiveTest {
                 delay(100)
             }
         }
-        drafts.forEach { println("${it.type}: ${it.data.toString().take(160)}") }
+        drafts.forEach { println("${it.type}: ${it.data.toString().takeLast(300)}") }
         assertEquals("hi", File(dir, "a.txt").readText().trim())
         assertTrue(cc.history(s.id).isNotEmpty())
     }

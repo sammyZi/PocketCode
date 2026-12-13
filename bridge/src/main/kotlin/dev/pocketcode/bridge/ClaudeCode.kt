@@ -175,6 +175,26 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() } + Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(id in running || id in elsewhere)))
     }
 
+    /** Background tasks per session: id → what the phone shows (name, description, state, summary, canStop). */
+    private val tasks = ConcurrentHashMap<String, MutableMap<String, JsonObject>>()
+
+    private suspend fun task(sid: String, u: JsonObject) {
+        val id = u.str("asyncTaskId") ?: return
+        val all = tasks.getOrPut(sid) { java.util.concurrent.ConcurrentSkipListMap() }
+        val old = all[id] ?: JsonObject(emptyMap())
+        val keep = listOf("name", "taskType", "description", "summary", "state", "canStop", "lastToolName")
+        all[id] = JsonObject(old + u.filterKeys { it in keep } + ("id" to JsonPrimitive(id)) +
+            (if (u.str("sessionUpdate") == "async_task_spawned") mapOf("state" to JsonPrimitive("running")) else emptyMap()))
+        publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+            put("type", "claude.tasks")
+            putJsonObject("properties") { put("sessionID", sid); put("tasks", JsonArray(all.values.toList())) }
+        }), "tasks")
+    }
+
+    /** Stops background task [task] of session [id], leaving the turn running. */
+    suspend fun stopTask(id: String, task: String): JsonObject =
+        request("_session/async_task/stop", buildJsonObject { put("sessionId", id); put("asyncTaskId", task) })
+
     /** The account's usage limits (5-hour, weekly, …): `{pools: [{label, meters: [{label, usedPercent, resetsAt}]}]}`. */
     suspend fun quota(): JsonObject = request("quota/status", JsonObject(emptyMap()))
 
@@ -387,6 +407,9 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 putJsonObject("elicitation") { putJsonObject("form") {} }
                 // A suggested next prompt after each turn, like Claude Code's grey suggestion.
                 putJsonObject("session") { putJsonObject("promptSuggestions") {} }
+                // Background work (shells, agents, monitors) as tasks with a state and a stop: only this part of
+                // JetBrains' AIR extension, nothing else of it.
+                putJsonObject("_meta") { putJsonObject("jetbrains") { putJsonObject("air") { put("version", 1); putJsonArray("capabilities") { add(JsonPrimitive("asyncTasks")) } } } }
             }
             putJsonObject("clientInfo") { put("name", "pocketcode-bridge"); put("version", VERSION) }
         })
@@ -595,6 +618,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 }), "context")
             }
             "config_option_update" -> config(sid, u)
+            "async_task_spawned", "async_task_progress", "async_task_state_update" -> task(sid, u)
             "prompt_suggestions_update" -> publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
                 put("type", "claude.suggestion")
                 putJsonObject("properties") {

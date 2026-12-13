@@ -12,6 +12,13 @@ rl.on("line", (line) => {
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "earlier " }, messageId: "a0" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" }, messageId: "a0" });
     send({ id: m.id, result: { modes: { currentModeId: "auto", availableModes: [{ id: "default", name: "Manual" }, { id: "auto", name: "Auto" }] }, configOptions: [{ id: "model", options: [{ value: "default", name: "Default" }, { value: "haiku", name: "Haiku" }] }] } });
+  } else if (m.method === "session/prompt" && m.params.prompt[0].text === "in background") {
+    update({ sessionUpdate: "async_task_spawned", asyncTaskId: "bg1", name: "Bash", taskType: "local_bash", description: "npm run dev", canStop: true });
+    update({ sessionUpdate: "async_task_progress", asyncTaskId: "bg1", summary: "listening on 5173" });
+    send({ id: m.id, result: { stopReason: "end_turn" } });
+  } else if (m.method === "_session/async_task/stop") {
+    update({ sessionUpdate: "async_task_state_update", asyncTaskId: m.params.asyncTaskId, state: "stopped" });
+    send({ id: m.id, result: { stopped: true } });
   } else if (m.method === "session/prompt" && m.params.prompt[0].text === "ask me") {
     promptId = m.id;
     send({ id: "el-1", method: "elicitation/create", params: { mode: "form", sessionId: "s1", message: "Which database?", requestedSchema: { type: "object", properties: {

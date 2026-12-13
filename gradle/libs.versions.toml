@@ -25,6 +25,7 @@ compileSdkMinor = "1"
 minSdk = "26"
 
 [libraries]
+pty4j = { module = "org.jetbrains.pty4j:pty4j", version = "0.14.0" }
 androidx-core = { module = "androidx.core:core-ktx", version.ref = "core" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }

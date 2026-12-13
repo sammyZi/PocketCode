@@ -14,6 +14,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class Todo(val content: String, val status: String, val priority: String = "")
 /** A Claude Code permission mode (Manual, Accept edits, Plan, Auto, Bypass), as the bridge reports it. */
 /** A Claude Code setting besides model and mode (effort, fast mode, …): its choices and current value. */
+/** Claude Code background work (a shell, an agent, a monitor): state is running, completed, failed or stopped. */
+@Serializable data class BgTask(val id: String, val name: String? = null, val description: String? = null, val state: String = "running",
+    val summary: String? = null, val canStop: Boolean = true, val taskType: String? = null, val lastToolName: String? = null)
 @Serializable data class ConfigOption(val id: String, val name: String = id, val currentValue: String? = null, val options: List<ConfigChoice> = emptyList())
 @Serializable data class ConfigChoice(val value: String, val name: String = value)
 @Serializable data class AgentMode(val id: String, val name: String = id, val description: String? = null)

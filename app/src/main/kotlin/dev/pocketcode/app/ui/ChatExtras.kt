@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.R as Lucide
+import dev.pocketcode.app.BgTask
 import dev.pocketcode.app.OcCommand
 import dev.pocketcode.app.OcSession
 import dev.pocketcode.app.Question
@@ -97,6 +98,35 @@ fun CommandPalette(matches: List<OcCommand>, onPick: (OcCommand) -> Unit) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 c.source?.takeIf { it != "command" }?.let { Text(it, fontFamily = Mono, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskSheet(tasks: List<BgTask>, onStop: (BgTask) -> Unit, onDismiss: () -> Unit) = ModalBottomSheet(onDismissRequest = onDismiss) {
+    Text("Background tasks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+    if (tasks.isEmpty()) Text("Nothing is running in the background in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(Modifier.padding(bottom = Space.l)) {
+        items(tasks.sortedBy { it.state != "running" }, key = { it.id }) { t ->
+            val running = t.state == "running"
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                leadingContent = {
+                    if (running) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(painterResource(when (t.state) {
+                        "completed" -> Lucide.drawable.lucide_ic_circle_check
+                        "failed" -> Lucide.drawable.lucide_ic_circle_x
+                        else -> Lucide.drawable.lucide_ic_circle_stop
+                    }), null, tint = if (t.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                },
+                headlineContent = { Text(t.description ?: t.name ?: "Task", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                supportingContent = {
+                    val what = listOfNotNull(t.taskType?.replace('_', ' '), t.state.takeUnless { running }, t.summary ?: t.lastToolName?.let { "last: $it" })
+                    if (what.isNotEmpty()) Text(what.joinToString(" · "), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                },
+                trailingContent = { if (running && t.canStop) androidx.compose.material3.TextButton(onClick = { onStop(t) }) { Text("Stop") } },
+            )
         }
     }
 }

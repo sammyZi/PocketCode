@@ -15,4 +15,14 @@ class LinkedPathTest {
         assertEquals("app/src/a.kt", linkedPath(d, "D:/projects/pocketcode/app/src/a.kt:7:2"))
         assertEquals("app/src/a.kt", linkedPath(d, "file:///D:/projects/pocketcode/app/src/a.kt"))
     }
+
+    @Test
+    fun usageLine() {
+        fun q(p: Double, status: String? = null) = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"pools":[{"meters":[{"label":"Weekly","usedPercent":20},{"label":"5-hour","usedPercent":$p${status?.let { ",\"status\":\"$it\"" } ?: ""}}]}]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        assertEquals(null, dev.pocketcode.app.ui.usageWarning(q(40.0)))
+        assertEquals("You've used 82% of your 5-hour limit", dev.pocketcode.app.ui.usageWarning(q(82.4)))
+        assertEquals("You've reached your 5-hour limit", dev.pocketcode.app.ui.usageWarning(q(100.0, "exceeded")))
+    }
 }

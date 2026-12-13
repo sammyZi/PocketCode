@@ -172,6 +172,7 @@ fun main(args: Array<String>) {
     println("  " + Style.dim("The code works for 10 minutes. Ctrl+C to stop."))
     println()
 
+    Runtime.getRuntime().addShutdownHook(Thread { Terminals.closeAll() })
     embeddedServer(
         Netty,
         configure = {
@@ -248,6 +249,33 @@ fun main(args: Array<String>) {
                     call.json(dev.pocketcode.protocol.SessionInfo.serializer(), cc.fork(call.parameters["id"]!!, before))
                 }
             }
+            // The phone's browser: pages of this computer's own servers (localhost only), like Claude Code Desktop's preview.
+            route("/preview") {
+                handle {
+                    authed(pairing) {
+                        val method = call.request.httpMethod.value
+                        val body = if (method == "GET" || method == "HEAD") null else call.receive<ByteArray>()
+                        val headers = call.request.headers.entries().filter { (k, _) -> k.lowercase() in Preview.forwarded }.associate { it.key to it.value.joinToString(", ") }
+                        val r = runCatching { Preview.fetch(call.request.queryParameters["url"].orEmpty(), method, headers, body) }
+                            .getOrElse { return@authed call.respondText(it.message ?: "Couldn't open it", status = HttpStatusCode.BadGateway) }
+                        r.headers.forEach { (k, v) -> call.response.headers.append(k, v, safeOnly = false) }
+                        call.respondBytes(r.body, r.type?.let { runCatching { ContentType.parse(it) }.getOrNull() }, HttpStatusCode.fromValue(r.status))
+                    }
+                }
+            }
+            get("/preview-servers") {
+                authed(pairing) {
+                    val q = call.request.queryParameters["directory"]
+                    val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                    call.respondText(Preview.servers(folder).toString(), ContentType.Application.Json)
+                }
+            }
+            post("/sessions/{id}/tasks/{task}/stop") {
+                authed(pairing) {
+                    val cc = claude ?: error("Claude Code isn't on this bridge")
+                    call.respondText(cc.stopTask(call.parameters["id"]!!, call.parameters["task"]!!).toString(), ContentType.Application.Json)
+                }
+            }
             get("/claude/quota") {
                 authed(pairing) {
                     val cc = claude ?: error("Claude Code isn't on this bridge")
@@ -309,7 +337,7 @@ fun main(args: Array<String>) {
                             val body = if (call.request.httpMethod == io.ktor.http.HttpMethod.Get) "" else call.receiveText()
                             // Only the bridge's folder and Claude Code session folders, never any path a phone names.
                             val folder = q["directory"]?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
-                            val res = runCatching { Local.handle(path, q, body, folder) }
+                            val res = runCatching { Terminals.handle(path, call.request.httpMethod.value, body, folder) ?: Local.handle(path, q, body, folder) }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Failed", status = HttpStatusCode.BadRequest) }
                                 ?: return@authed call.respondText("Not on a Claude Code bridge", status = HttpStatusCode.NotFound)
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)
@@ -324,7 +352,8 @@ fun main(args: Array<String>) {
             }
             webSocket("/pty/{id}") {
                 if (!pairing.isAuthorized(call.bearer())) return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "unauthorized"))
-                oc.pty(call.parameters["id"]!!, call.request.queryString(), this)
+                if ("opencode" in agents) oc.pty(call.parameters["id"]!!, call.request.queryString(), this)
+                else Terminals.connect(call.parameters["id"]!!, this)
             }
 
             webSocket("/ws") {

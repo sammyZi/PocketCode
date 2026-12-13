@@ -45,6 +45,8 @@ data class ChatState(
     val context: Pair<Long, Long>? = null,
     /** Claude Code's suggested next prompt, offered under the chat when it's idle. */
     val suggestion: String? = null,
+    /** Claude Code's background tasks in this session. */
+    val tasks: List<BgTask> = emptyList(),
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -75,6 +77,7 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
                 mode = p["modeId"]?.jsonPrimitive?.content,
                 modes = p["modes"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(AgentMode.serializer()), it) } ?: modes,
             )
+            "claude.tasks" -> copy(tasks = p["tasks"]?.let { runCatching { ProtocolJson.decodeFromJsonElement(ListSerializer(BgTask.serializer()), it) }.getOrNull() } ?: tasks)
             "claude.suggestion" -> copy(suggestion = p["text"]?.jsonPrimitive?.contentOrNull?.ifBlank { null })
             "claude.config" -> copy(config = p["options"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(ConfigOption.serializer()), it) } ?: config)
             "claude.commands" -> copy(commands = p["commands"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(OcCommand.serializer()), it) } ?: commands)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.asImageBitmap
+import dev.pocketcode.app.BgTask
 import dev.pocketcode.app.ImageItem
 import dev.pocketcode.app.AgentMode
 import dev.pocketcode.app.ConfigOption
@@ -143,6 +144,7 @@ fun ChatScreen(
     onFiles: () -> Unit,
     onTerminal: () -> Unit,
     onOpenFile: (String) -> Unit = {},
+    onBrowser: () -> Unit = {},
 ) {
     val app = LocalContext.current.app
     val client = app.clients.collectAsState().value[serverId] ?: return onBack()
@@ -163,7 +165,7 @@ fun ChatScreen(
     if (claude && cs0.primary != ClaudeOrange) {
         val tint = ClaudeOrange.copy(alpha = 0.16f).compositeOver(cs0.surface)
         MaterialTheme(colorScheme = cs0.copy(primary = ClaudeOrange, onPrimary = Color.White, primaryContainer = tint, onPrimaryContainer = ClaudeOrange, secondaryContainer = tint, onSecondaryContainer = ClaudeOrange)) {
-            ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal, onOpenFile)
+            ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal, onOpenFile, onBrowser)
         }
         return
     }
@@ -263,8 +265,8 @@ fun ChatScreen(
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
                 actions = {
-                    // The terminal comes from OpenCode; changes and files the bridge also answers from git and the disk.
-                    if (hasOpenCode) IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
+                    // A terminal on the computer: OpenCode's, or the bridge's own; changes and files come from git and the disk.
+                    if (hasOpenCode || !client.server.direct) IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
                     IconButton(onClick = onDiff) {
                         BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
                             Icon(painterResource(Lucide.drawable.lucide_ic_file_diff), "Changed files")
@@ -286,6 +288,8 @@ fun ChatScreen(
                                 act { children = client.children(sessionId) }
                             }
                             Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
+                            if (!client.server.direct) Item("Browser", Lucide.drawable.lucide_ic_globe, onClick = onBrowser)
+                            if (claude) Item("Background tasks" + chat.tasks.count { it.state == "running" }.let { if (it > 0) " ($it)" else "" }, Lucide.drawable.lucide_ic_layers) { sheet = "tasks" }
                             if (claude) Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
                             if (!claude) {
                                 Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
@@ -314,6 +318,20 @@ fun ChatScreen(
                     Modifier.widthIn(max = Space.maxContent).padding(horizontal = Space.s).padding(top = Space.s).animateContentSize(),
                     verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
+                    // Like Claude Code Desktop above its box: background work still running, and a usage limit running low.
+                    if (claude) {
+                        val running = chat.tasks.count { it.state == "running" }
+                        var limit by remember { mutableStateOf<String?>(null) }
+                        LaunchedEffect(chat.busy) { if (!chat.busy) runCatching { limit = usageWarning(client.claudeQuota()) } }
+                        if (running > 0 || limit != null) Row(Modifier.fillMaxWidth().padding(horizontal = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                            if (running > 0) androidx.compose.material3.AssistChip(
+                                onClick = { sheet = "tasks" },
+                                label = { Text(if (running == 1) "1 background task" else "$running background tasks") },
+                                leadingIcon = { androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp) },
+                            )
+                            limit?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
+                        }
+                    }
                     chat.questions.forEach { q ->
                         QuestionCard(q, online) { answers -> act { client.answer(sessionId, q, answers) } }
                     }
@@ -371,6 +389,7 @@ fun ChatScreen(
     selecting?.let { item -> SelectDialog(item.text) { selecting = null } }
     when (sheet) {
         "todos" -> TodoSheet(chat.todos) { sheet = null }
+        "tasks" -> TaskSheet(chat.tasks, onStop = { t -> act { client.stopTask(sessionId, t.id) } }) { sheet = null }
         "undo" -> Confirm(
             "Undo the last message?",
             "Your last message and the agent's reply are removed, and the file changes made since are reverted on the computer. You can redo it until you send something new.",
@@ -1023,3 +1042,19 @@ private fun SelectDialog(text: String, onDismiss: () -> Unit) = androidx.compose
     text = { SelectionContainer { Text(text, Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) } },
     confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done") } },
 )
+
+/**
+ * The line Claude Code shows when a usage limit runs low: the fullest meter once it passes 75%, or the one used up.
+ * Null while there's room.
+ */
+internal fun usageWarning(quota: kotlinx.serialization.json.JsonObject): String? {
+    val meters = quota["pools"]?.jsonArray.orEmpty().flatMap { it.jsonObject["meters"]?.jsonArray.orEmpty() }.map { it.jsonObject }
+    val m = meters.maxByOrNull { it.str("usedPercent")?.toDoubleOrNull() ?: 0.0 } ?: return null
+    val used = m.str("usedPercent")?.toDoubleOrNull() ?: return null
+    if (used < 75 && m.str("status") != "exceeded") return null
+    val label = (m.str("label") ?: "usage").replaceFirstChar { it.lowercase() }
+    val reset = m.str("resetsAt")?.let { runCatching { java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault()) }.getOrNull() }
+        ?.let { java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").format(it) }
+    val head = if (used >= 100 || m.str("status") == "exceeded") "You've reached your $label limit" else "You've used ${used.toInt()}% of your $label limit"
+    return head + (reset?.let { " · resets $it" } ?: "")
+}

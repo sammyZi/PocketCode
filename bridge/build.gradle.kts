@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.ktor.client.websockets)
     implementation(libs.zxing.core)
     implementation(libs.jmdns)
+    implementation(libs.pty4j) // the bridge's own terminal when OpenCode isn't there
     implementation(libs.logback)
     testImplementation(libs.junit)
 }

@@ -44,6 +44,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -631,6 +632,26 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         refreshQuietly()
         if (sessions.value.none { it.id == s.id }) sessions.update { listOf(s) + it }
         return s.id
+    }
+
+    /** A page of one of the computer's own servers (localhost), fetched by the bridge: status, type, headers, body. */
+    suspend fun preview(url: String, headers: Map<String, String>): Preview {
+        val r = http.get(server.url + "/preview") {
+            auth(); parameter("url", url)
+            headers.forEach { (k, v) -> header(k, v) }
+        }
+        return Preview(r.status.value, r.status.description, r.headers[HttpHeaders.ContentType], r.headers.entries().flatMap { (k, vs) -> vs.map { k to it } }, r.readRawBytes())
+    }
+    class Preview(val status: Int, val reason: String, val type: String?, val headers: List<Pair<String, String>>, val body: ByteArray)
+
+    /** The project's dev servers from its `.claude/launch.json`: name to address. */
+    suspend fun previewServers(directory: String?): List<Pair<String, String>> =
+        ProtocolJson.parseToJsonElement(http.get(server.url + "/preview-servers") { auth(); directory?.let { parameter("directory", it) } }.text())
+            .jsonArray.map { it.jsonObject.str("name").orEmpty() to it.jsonObject.str("url").orEmpty() }
+
+    /** Claude Code: stops a background task, leaving the turn running. */
+    suspend fun stopTask(sessionId: String, task: String) {
+        http.post(server.url + "/sessions/$sessionId/tasks/${java.net.URLEncoder.encode(task, Charsets.UTF_8)}/stop") { auth() }
     }
 
     /** Claude Code: the account's usage limits, as the bridge's adapter reports them. */
