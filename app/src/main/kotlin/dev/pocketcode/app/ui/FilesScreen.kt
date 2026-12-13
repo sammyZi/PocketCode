@@ -64,14 +64,16 @@ private data class Hit(val path: String, val line: Int?, val text: String?)
 /** The project's files through OpenCode: browse, read, see git changes, search names and text. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
+fun FilesScreen(serverId: String, sessionId: String?, file: String? = null, onBack: () -> Unit) {
     val client = LocalContext.current.app.clients.collectAsState().value[serverId] ?: return onBack()
     val dir = remember { client.dirOf(sessionId) }
     val scope = rememberCoroutineScope()
     var path by remember { mutableStateOf("") }
     var nodes by remember { mutableStateOf<List<FileNode>?>(null) }
     var changes by remember { mutableStateOf<Map<String, FileStatus>>(emptyMap()) }
-    var open by remember { mutableStateOf<String?>(null) }
+    // A file link tapped in a chat opens straight in the viewer; closing it goes back to the chat.
+    val linked = remember { file?.let { linkedPath(dir, it) } }
+    var open by remember { mutableStateOf(linked) }
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(SearchMode.Names) }
     var hits by remember { mutableStateOf<List<Hit>?>(null) }
@@ -118,7 +120,7 @@ fun FilesScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         }
     }
 
-    open?.let { return FileViewer(client, dir, it, changes[it]) { open = null } }
+    open?.let { return FileViewer(client, dir, it, changes[it]) { if (it == linked) onBack() else open = null } }
 
     Scaffold(
         topBar = {
@@ -255,6 +257,16 @@ private enum class SearchMode(val label: String, val hint: String) {
 /** `file:///C:/x/y.kt` inside [dir] `C:\\x` → `y.kt`; outside it, the full path. */
 private fun relativeTo(dir: String?, uri: String): String {
     val abs = (runCatching { java.net.URI(uri).path }.getOrNull() ?: uri).replace('\\', '/').let { if (Regex("^/[A-Za-z]:").containsMatchIn(it)) it.drop(1) else it }
+    val root = dir?.replace('\\', '/')?.trimEnd('/') ?: return abs
+    return if (abs.startsWith("$root/", ignoreCase = true)) abs.substring(root.length + 1) else abs
+}
+
+/** A link's target as the viewer wants it: `src/a.kt:42`, `src/a.kt#L42`, `file:///D:/p/src/a.kt` → `src/a.kt`. */
+internal fun linkedPath(dir: String?, link: String): String {
+    val p = java.net.URLDecoder.decode(link.substringBefore('#').replace("+", "%2B"), Charsets.UTF_8).replace(Regex(":\\d+(:\\d+)?$"), "")
+    if (p.startsWith("file:")) return relativeTo(dir, p)
+    // A plain path: `D:/x` must not be read as a URI with scheme "D".
+    val abs = p.replace('\\', '/').removePrefix("./")
     val root = dir?.replace('\\', '/')?.trimEnd('/') ?: return abs
     return if (abs.startsWith("$root/", ignoreCase = true)) abs.substring(root.length + 1) else abs
 }

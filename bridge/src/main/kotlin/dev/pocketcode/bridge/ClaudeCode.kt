@@ -666,12 +666,22 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         // Typed in Desktop while a turn ran: an "enqueue" line at once, a queued_command attachment when Claude takes
         // it. Shown from whichever comes first, once.
         if (r.str("type") == "queue-operation" || r.str("type") == "attachment") {
-            val text = when (r.str("type")) {
-                "queue-operation" -> r.str("content")?.takeIf { r.str("operation") == "enqueue" }
-                else -> r.obj("attachment")?.takeIf { it.str("type") == "queued_command" && it.str("commandMode") != "bash" }?.str("prompt")
-            }?.trim()?.takeUnless { it.isEmpty() || it.startsWith("<") } ?: return
+            // The prompt is plain text, or (with a picture attached) a list of text and image blocks.
+            val prompt = when (r.str("type")) {
+                "queue-operation" -> r["content"].takeIf { r.str("operation") == "enqueue" }
+                else -> r.obj("attachment")?.takeIf { it.str("type") == "queued_command" && it.str("commandMode") != "bash" }?.get("prompt")
+            } ?: return
+            val blocks = (prompt as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            val text = ((prompt as? JsonPrimitive)?.content ?: blocks.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text").orEmpty() })
+                .trim().takeUnless { it.startsWith("<") } ?: return
+            val images = blocks.filter { it.str("type") == "image" }.mapNotNull { b ->
+                b.obj("source")?.takeIf { it.str("type") == "base64" }?.let { "data:${it.str("media_type") ?: "image/png"};base64,${it.str("data").orEmpty()}" }
+            }
+            if (text.isEmpty() && images.isEmpty()) return
             val key = "queued:${text.hashCode()}"
-            if (queuedShown.add("$sid/$key")) publish(sid, Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(key, key, "user", text))), key)
+            if (!queuedShown.add("$sid/$key")) return
+            images.forEachIndexed { i, url -> publish(sid, Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(key, "$key:img$i", "user", "", image = url))), "$key:img$i") }
+            if (text.isNotEmpty()) publish(sid, Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(key, key, "user", text))), key)
             return
         }
         val m = r.obj("message") ?: return

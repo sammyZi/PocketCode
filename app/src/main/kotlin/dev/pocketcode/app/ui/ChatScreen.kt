@@ -142,6 +142,7 @@ fun ChatScreen(
     onOpenSession: (String) -> Unit,
     onFiles: () -> Unit,
     onTerminal: () -> Unit,
+    onOpenFile: (String) -> Unit = {},
 ) {
     val app = LocalContext.current.app
     val client = app.clients.collectAsState().value[serverId] ?: return onBack()
@@ -162,7 +163,7 @@ fun ChatScreen(
     if (claude && cs0.primary != ClaudeOrange) {
         val tint = ClaudeOrange.copy(alpha = 0.16f).compositeOver(cs0.surface)
         MaterialTheme(colorScheme = cs0.copy(primary = ClaudeOrange, onPrimary = Color.White, primaryContainer = tint, onPrimaryContainer = ClaudeOrange, secondaryContainer = tint, onSecondaryContainer = ClaudeOrange)) {
-            ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal)
+            ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal, onOpenFile)
         }
         return
     }
@@ -228,7 +229,19 @@ fun ChatScreen(
     // Messages scroll underneath a frosted top bar and composer.
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Box(Modifier.fillMaxSize().hazeSource(chatHaze).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-            Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
+            // Links in replies: web addresses open in the browser, file paths (`src/a.kt`, `src/a.kt:42`) in the file viewer.
+            val web = androidx.compose.ui.platform.LocalUriHandler.current
+            val links = remember(web) {
+                object : androidx.compose.ui.platform.UriHandler {
+                    override fun openUri(uri: String) {
+                        if (Regex("^[a-zA-Z][a-zA-Z+.-]+:").containsMatchIn(uri) && !Regex("^[a-zA-Z]:[/\\\\]").containsMatchIn(uri) && !uri.startsWith("file:")) runCatching { web.openUri(uri) }
+                        else onOpenFile(uri)
+                    }
+                }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
+                Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH)) { held = it }
+            }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
             TopAppBar(
@@ -568,7 +581,13 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
                 }
             }
             item.reasoning -> Expandable(side, "Thinking", item.text, mono = false)
-            else -> Markdown(rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item))
+            // Links in the accent colour, so it's clear they open something.
+            else -> Markdown(
+                rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item),
+                typography = com.mikepenz.markdown.m3.markdownTypography(textLink = androidx.compose.ui.text.TextLinkStyles(
+                    androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                )),
+            )
         }
         is ToolItem -> ToolRow(item.call, side)
         is ImageItem -> {
@@ -759,7 +778,6 @@ private fun Composer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_cpu), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
                 Text(model ?: "Default model", style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)

@@ -116,12 +116,13 @@ class FollowTest {
             """{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"hello"}]}}""",
             """{"type":"queue-operation","operation":"enqueue","content":"also check b.txt"}""",
             """{"type":"attachment","attachment":{"type":"queued_command","prompt":"also check b.txt","commandMode":"prompt"}}""",
+            """{"type":"attachment","attachment":{"type":"queued_command","prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}},{"type":"text","text":"no icon here"}],"commandMode":"prompt"}}""",
             """{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"It says hello."}],"stop_reason":"end_turn"}}""",
         )
         lines.forEach { cc.followed("s1", ProtocolJson.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject) }
         val deltas = drafts.filter { it.type == EventType.MESSAGE_DELTA }.map { ProtocolJson.decodeFromJsonElement(MessageDelta.serializer(), it.data) }
-        assertEquals("data:image/png;base64,iVBORw0K", deltas[0].image)
-        assertEquals(listOf("what is this", "Looking at the image", "also check b.txt", "It says hello."), deltas.drop(1).map { it.text })
+        assertEquals(listOf("data:image/png;base64,iVBORw0K", "data:image/png;base64,QUJD"), deltas.mapNotNull { it.image })
+        assertEquals(listOf("what is this", "Looking at the image", "also check b.txt", "no icon here", "It says hello."), deltas.filter { it.image == null }.map { it.text })
         val tool = drafts.filter { it.type == EventType.TOOL_CALL }.map { ProtocolJson.decodeFromJsonElement(ToolCall.serializer(), it.data) }.last()
         assertEquals(listOf("Read", "a.txt", "hello"), listOf(tool.name, tool.input, tool.output))
         assertEquals(ToolStatus.DONE, tool.status)

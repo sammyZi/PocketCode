@@ -88,7 +88,7 @@ import kotlin.reflect.KClass
 @Serializable data class ChatRoute(val serverId: String, val sessionId: String)
 @Serializable data class DiffRoute(val serverId: String, val sessionId: String)
 @Serializable data class ApprovalsRoute(val serverId: String)
-@Serializable data class FilesRoute(val serverId: String, val sessionId: String?)
+@Serializable data class FilesRoute(val serverId: String, val sessionId: String?, val file: String? = null)
 @Serializable data class TerminalRoute(val serverId: String, val sessionId: String?)
 @Serializable data class ToolsRoute(val serverId: String)
 
@@ -193,12 +193,13 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                                 onOpenSession = { nav.navigate(ChatRoute(r.serverId, it)) },
                                 onFiles = { nav.navigate(FilesRoute(r.serverId, r.sessionId)) },
                                 onTerminal = { nav.navigate(TerminalRoute(r.serverId, r.sessionId)) },
+                                onOpenFile = { f -> nav.navigate(FilesRoute(r.serverId, r.sessionId, f)) },
                             )
                         }
                     }
                     composable<FilesRoute> {
                         val r = it.toRoute<FilesRoute>()
-                        Screen() { FilesScreen(r.serverId, r.sessionId, onBack = nav::popBackStack) }
+                        Screen() { FilesScreen(r.serverId, r.sessionId, r.file, onBack = nav::popBackStack) }
                     }
                     composable<TerminalRoute> {
                         val r = it.toRoute<TerminalRoute>()
