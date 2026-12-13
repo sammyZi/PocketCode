@@ -625,6 +625,17 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     suspend fun unshare(sessionId: String) { needsBridge(); oc("session/$sessionId/share", HttpMethod.Delete, directory = dirOf(sessionId)) }
 
+    /** Claude Code: a copy of the session, whole or up to just before user message [before]. Returns the new session's id. */
+    suspend fun forkClaude(sessionId: String, before: String? = null): String {
+        val s = post<SessionInfo>("/sessions/$sessionId/fork" + (before?.let { "?before=${java.net.URLEncoder.encode(it, Charsets.UTF_8)}" } ?: ""), "{}")
+        refreshQuietly()
+        if (sessions.value.none { it.id == s.id }) sessions.update { listOf(s) + it }
+        return s.id
+    }
+
+    /** Claude Code: the account's usage limits, as the bridge's adapter reports them. */
+    suspend fun claudeQuota(): JsonObject = get("/claude/quota")
+
     suspend fun fork(sessionId: String): String {
         if (direct) return api("session/$sessionId/fork", HttpMethod.Post, JsonObject(emptyMap())).data.jsonObject.str("id").orEmpty().also { refreshQuietly() }
         val s = ProtocolJson.decodeFromJsonElement(OcSession.serializer(), oc("session/$sessionId/fork", HttpMethod.Post, JsonObject(emptyMap()), dirOf(sessionId)))

@@ -240,6 +240,20 @@ fun main(args: Array<String>) {
                     call.jsonList((if (claude?.owns(id) == true) claude.history(id) else oc.history(id)).map { draftEvent(it) })
                 }
             }
+            // Claude Code: fork a session (whole, or before one of its user messages), and the account's usage limits.
+            post("/sessions/{id}/fork") {
+                authed(pairing) {
+                    val cc = claude ?: error("Claude Code isn't on this bridge")
+                    val before = call.request.queryParameters["before"]
+                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), cc.fork(call.parameters["id"]!!, before))
+                }
+            }
+            get("/claude/quota") {
+                authed(pairing) {
+                    val cc = claude ?: error("Claude Code isn't on this bridge")
+                    call.respondText(cc.quota().toString(), ContentType.Application.Json)
+                }
+            }
             get("/models") {
                 authed(pairing) {
                     val open = if ("opencode" in agents) oc.models() else emptyList()

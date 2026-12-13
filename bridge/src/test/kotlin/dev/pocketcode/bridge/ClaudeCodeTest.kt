@@ -85,6 +85,24 @@ class AskTest {
     }
 }
 
+/** Typing during a turn steers it; fork (whole or before a message) and usage limits go straight to the adapter. */
+class SteerForkQuotaTest {
+    @Test
+    fun steerForkQuota() = runBlocking {
+        val node = listOf("node", File(javaClass.getResource("/fake-acp.js")!!.toURI()).path)
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(node, File.createTempFile("claude", ".log")) { drafts += it }
+        cc.sessions()
+        cc.prompt("s1", "list files", null, emptyList()) // waits on its approval: the turn stays open
+        withTimeout(10_000) { while (drafts.none { it.type == EventType.APPROVAL_REQUESTED }) delay(50) }
+        cc.prompt("s1", "also count them", null, emptyList())
+        assertTrue(drafts.any { it.type == EventType.MESSAGE_DELTA && it.data["text"]?.jsonPrimitive?.content == "also count them" })
+        assertEquals("s2", cc.fork("s1", null).id)
+        assertEquals("s3", cc.fork("s1", "u0").id)
+        assertEquals("5-hour", cc.quota()["pools"]!!.jsonArray[0].jsonObject["meters"]!!.jsonArray[0].jsonObject["label"]!!.jsonPrimitive.content)
+    }
+}
+
 /** Lines Claude Desktop writes to a session's transcript, as the bridge passes them on while following it. */
 class FollowTest {
     @Test
@@ -138,6 +156,7 @@ class ClaudeCodeLiveTest {
         println("sessions: ${sessions.size}, newest: ${sessions.maxByOrNull { it.updatedAt }?.title}")
         val models = withTimeout(60_000) { cc.models() }
         println("models: ${models.joinToString { it.name }}")
+        println("quota: " + runCatching { cc.quota().toString().take(400) }.getOrElse { "failed: ${it.message}" })
         assertTrue(sessions.isNotEmpty() && models.isNotEmpty())
     }
 

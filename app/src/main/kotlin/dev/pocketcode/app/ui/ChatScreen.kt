@@ -128,6 +128,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import dev.pocketcode.protocol.ModelRef
 import dev.pocketcode.protocol.ToolCall
 import dev.pocketcode.protocol.ToolStatus
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -174,6 +176,7 @@ fun ChatScreen(
     var children by remember { mutableStateOf<List<OcSession>?>(null) }
     var held by remember { mutableStateOf<TextItem?>(null) }
     var editing by remember { mutableStateOf<TextItem?>(null) }
+    var retrying by remember { mutableStateOf<TextItem?>(null) }
     var selecting by remember { mutableStateOf<TextItem?>(null) }
     val commands by client.commands.collectAsState()
     val agents by client.agents.collectAsState()
@@ -270,6 +273,7 @@ fun ChatScreen(
                                 act { children = client.children(sessionId) }
                             }
                             Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
+                            if (claude) Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
                             if (!claude) {
                                 Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
                                 Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
@@ -311,6 +315,7 @@ fun ChatScreen(
                         shellPrefix = !claude,
                         enabled = online,
                         busy = chat.busy,
+                        suggestion = chat.suggestion.takeIf { claude },
                         onModel = { picking = true },
                         onAgent = { sheet = if (claude) "modes" else "agents" },
                         onStop = { act { client.interrupt(sessionId) } },
@@ -327,6 +332,8 @@ fun ChatScreen(
             item,
             // OpenCode 2 can't edit or delete messages; only copy and select there.
             editable = !client.server.direct && !claude,
+            // Claude Code: ask again differently from here, in a fork (the original stays as it was).
+            onRetry = if (claude && item.role == "user" && !item.messageId.startsWith("you-") && !item.messageId.startsWith("queued:")) ({ retrying = item; held = null }) else null,
             onDismiss = { held = null },
             onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
             onSelect = { selecting = item; held = null },
@@ -334,6 +341,16 @@ fun ChatScreen(
             onDeletePart = { held = null; act { client.deletePart(sessionId, item.messageId, item.key) } },
             onDeleteMessage = { held = null; act { client.deleteMessage(sessionId, item.messageId) } },
         )
+    }
+    retrying?.let { item ->
+        EditDialog(item.text, title = "Edit and resend", confirm = "Send", allowSame = true, onDismiss = { retrying = null }) { t ->
+            retrying = null
+            act {
+                val fork = client.forkClaude(sessionId, before = item.messageId)
+                client.prompt(fork, t)
+                onOpenSession(fork)
+            }
+        }
     }
     editing?.let { item ->
         EditDialog(item.text, onDismiss = { editing = null }) { t -> editing = null; act { client.editPart(sessionId, item.messageId, item.key, t) } }
@@ -354,7 +371,7 @@ fun ChatScreen(
             onDismiss = { sheet = null },
         ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
-        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { id, v -> act { client.setConfig(sessionId, id, v) } }) { picked ->
+        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { client.claudeQuota() }, { id, v -> act { client.setConfig(sessionId, id, v) } }) { picked ->
             sheet = null
             if (picked != null && picked != chat.mode) act { client.setMode(sessionId, picked) }
         }
@@ -641,6 +658,7 @@ private fun Composer(
     agent: String?,
     commands: List<OcCommand>,
     shellPrefix: Boolean = true,
+    suggestion: String? = null,
     enabled: Boolean,
     busy: Boolean,
     onModel: () -> Unit,
@@ -679,6 +697,13 @@ private fun Composer(
         Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass()
             .border(if (plan && !shell) 1.5.dp else 1.dp, when { shell -> c.tertiary; plan -> PlanYellow; else -> c.outlineVariant.copy(alpha = 0.5f) }, RoundedCornerShape(28.dp)).padding(Space.s),
     ) {
+        // Claude Code's suggested next prompt: tap to put it in the box.
+        if (suggestion != null && text.isEmpty() && !busy && !recording) androidx.compose.material3.SuggestionChip(
+            onClick = { field = TextFieldValue(suggestion, TextRange(suggestion.length)) },
+            label = { Text(suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            icon = { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_right), null, Modifier.size(16.dp)) },
+            modifier = Modifier.padding(horizontal = Space.s),
+        )
         if (matches.isNotEmpty() && !recording) CommandPalette(matches) { cmd ->
             val t = "/${cmd.name} "
             field = TextFieldValue(t, TextRange(t.length))
@@ -863,9 +888,28 @@ private val ClaudeOrange = Color(0xFFD97757)
 @Composable
 private fun ModeSheet(
     modes: List<AgentMode>, current: String?, config: List<ConfigOption>, context: Pair<Long, Long>?,
+    quota: suspend () -> kotlinx.serialization.json.JsonObject,
     onConfig: (String, String) -> Unit, onPick: (String?) -> Unit,
 ) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
     val cs = MaterialTheme.colorScheme
+    // Usage limits (5-hour, weekly, …), like Claude Code's usage view: label, how much is used, when it resets.
+    var meters by remember { mutableStateOf<List<Triple<String, Float, String?>>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            meters = quota()["pools"]?.jsonArray.orEmpty().flatMap { p -> p.jsonObject["meters"]?.jsonArray.orEmpty() }.map { m ->
+                val o = m.jsonObject
+                val reset = o.str("resetsAt")?.let { runCatching { java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault()) }.getOrNull() }
+                    ?.let { java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").format(it) }
+                Triple(o.str("label") ?: o.str("meterId").orEmpty(), ((o.str("usedPercent")?.toFloatOrNull() ?: 0f) / 100f).coerceIn(0f, 1f), reset)
+            }
+        }
+    }
+    meters.forEach { (label, f, reset) ->
+        Column(Modifier.padding(horizontal = Space.l, vertical = 6.dp)) {
+            Text("$label  ${(f * 100).toInt()}% used" + (reset?.let { "  ·  resets $it" } ?: ""), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
+        }
+    }
     // How full the context is, like Claude Code's context indicator.
     context?.let { (used, size) ->
         val f = (used.toFloat() / size).coerceIn(0f, 1f)
@@ -921,6 +965,7 @@ private fun MessageActions(
     onEdit: () -> Unit,
     onDeletePart: () -> Unit,
     onDeleteMessage: () -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) = ModalBottomSheet(onDismissRequest = onDismiss) {
     Text(item.text.take(120), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
@@ -933,6 +978,7 @@ private fun MessageActions(
     Column(Modifier.padding(bottom = Space.l)) {
         Action("Copy", Lucide.drawable.lucide_ic_copy, onClick = onCopy)
         Action("Select text", Lucide.drawable.lucide_ic_text_cursor, onClick = onSelect)
+        onRetry?.let { Action("Edit and resend", Lucide.drawable.lucide_ic_pencil, onClick = it) }
         if (editable) {
             if (!item.reasoning) Action("Edit", Lucide.drawable.lucide_ic_pencil, onClick = onEdit)
             Action("Delete this part", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeletePart)
@@ -942,13 +988,13 @@ private fun MessageActions(
 }
 
 @Composable
-private fun EditDialog(text: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun EditDialog(text: String, title: String = "Edit message", confirm: String = "Save", allowSame: Boolean = false, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var t by remember { mutableStateOf(text) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit message") },
+        title = { Text(title) },
         text = { OutlinedTextField(t, { t = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 360.dp)) },
-        confirmButton = { androidx.compose.material3.TextButton(enabled = t.isNotBlank() && t != text, onClick = { onSave(t) }) { Text("Save") } },
+        confirmButton = { androidx.compose.material3.TextButton(enabled = t.isNotBlank() && (allowSame || t != text), onClick = { onSave(t) }) { Text(confirm) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

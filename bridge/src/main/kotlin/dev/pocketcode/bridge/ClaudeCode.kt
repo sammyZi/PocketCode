@@ -175,7 +175,43 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() } + Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(id in running || id in elsewhere)))
     }
 
+    /** The account's usage limits (5-hour, weekly, …): `{pools: [{label, meters: [{label, usedPercent, resetsAt}]}]}`. */
+    suspend fun quota(): JsonObject = request("quota/status", JsonObject(emptyMap()))
+
+    /**
+     * A copy of the session as a new one: all of it, or (with [beforeMessage], a user message's id) the part before
+     * that message, so it can be asked differently.
+     */
+    suspend fun fork(id: String, beforeMessage: String?): SessionInfo {
+        load(id)
+        val r = request("session/fork", buildJsonObject {
+            put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {}
+            beforeMessage?.let { put("cursorId", "before:$it") }
+        })
+        val fork = r.str("sessionId") ?: error("Claude Code returned no session")
+        folders[fork] = folders[id] ?: "."
+        live += fork
+        modes(fork, r)
+        config(fork, r)
+        return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), AGENT)
+    }
+
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
+        // A turn is running: steer it (Claude reads the message at its next step), as typing mid-turn in Claude Code does.
+        if (id in running && files.isEmpty()) {
+            val r = runCatching {
+                request("_session/steering", buildJsonObject {
+                    put("sessionId", id)
+                    putJsonArray("prompt") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+                    putJsonObject("_meta") { putJsonObject("steering") { put("idleBehavior", "promptRequired") } }
+                })
+            }.getOrNull()
+            if (r?.str("outcome") == "injected") {
+                val turn = "you-${System.nanoTime()}"
+                publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", text))), turn)
+                return
+            }
+        }
         // Claude Desktop (or the CLI) wrote to this session since the adapter loaded it: reload, so the reply builds on that.
         val f = file(id)
         if (id in live && f != null && f.length() > (synced[id] ?: 0)) {
@@ -349,6 +385,8 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 put("terminal", false)
                 // Claude's AskUserQuestion tool is on only for clients that can show a form.
                 putJsonObject("elicitation") { putJsonObject("form") {} }
+                // A suggested next prompt after each turn, like Claude Code's grey suggestion.
+                putJsonObject("session") { putJsonObject("promptSuggestions") {} }
             }
             putJsonObject("clientInfo") { put("name", "pocketcode-bridge"); put("version", VERSION) }
         })
@@ -557,6 +595,13 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                 }), "context")
             }
             "config_option_update" -> config(sid, u)
+            "prompt_suggestions_update" -> publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
+                put("type", "claude.suggestion")
+                putJsonObject("properties") {
+                    put("sessionID", sid)
+                    put("text", u["suggestions"]?.jsonArray?.firstOrNull()?.jsonObject?.get("prompt")?.jsonArray?.firstOrNull()?.jsonObject?.str("text"))
+                }
+            }), "suggestion")
             // Claude Code's slash commands (its own, the project's and plugins'), for the composer's / list.
             "available_commands_update" -> publish(sid, Draft(sid, EventType.OC_EVENT, buildJsonObject {
                 put("type", "claude.commands")

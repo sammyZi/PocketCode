@@ -18,6 +18,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @kotlinx.serialization.Serializable sealed interface Item { val key: String }
 @kotlinx.serialization.Serializable data class TextItem(override val key: String, val role: String, val text: String, val reasoning: Boolean = false, val local: Boolean = false, val messageId: String = "") : Item
@@ -42,6 +43,8 @@ data class ChatState(
     val config: List<ConfigOption> = emptyList(),
     val commands: List<OcCommand> = emptyList(),
     val context: Pair<Long, Long>? = null,
+    /** Claude Code's suggested next prompt, offered under the chat when it's idle. */
+    val suggestion: String? = null,
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -72,6 +75,7 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
                 mode = p["modeId"]?.jsonPrimitive?.content,
                 modes = p["modes"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(AgentMode.serializer()), it) } ?: modes,
             )
+            "claude.suggestion" -> copy(suggestion = p["text"]?.jsonPrimitive?.contentOrNull?.ifBlank { null })
             "claude.config" -> copy(config = p["options"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(ConfigOption.serializer()), it) } ?: config)
             "claude.commands" -> copy(commands = p["commands"]?.let { ProtocolJson.decodeFromJsonElement(ListSerializer(OcCommand.serializer()), it) } ?: commands)
             "claude.context" -> copy(context = (p["used"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L) to (p["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L))

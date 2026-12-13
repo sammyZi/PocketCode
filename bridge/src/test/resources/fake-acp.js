@@ -31,6 +31,12 @@ rl.on("line", (line) => {
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: ok ? "completed" : "failed", rawOutput: ok ? "a.txt" : "denied" });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Found a.txt" }, messageId: "a1" });
     send({ id: promptId, result: { stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 7 } } });
+  } else if (m.method === "_session/steering") {
+    send({ id: m.id, result: { outcome: "injected" } });
+  } else if (m.method === "session/fork") {
+    send({ id: m.id, result: { sessionId: m.params.cursorId ? "s3" : "s2" } });
+  } else if (m.method === "quota/status") {
+    send({ id: m.id, result: { pools: [{ poolId: "plan", label: "Plan", meters: [{ meterId: "five_hour", label: "5-hour", usedPercent: 42 }] }] } });
   } else if (m.method === "session/set_mode") {
     update({ sessionUpdate: "current_mode_update", currentModeId: m.params.modeId });
     send({ id: m.id, result: {} });
