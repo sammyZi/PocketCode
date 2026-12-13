@@ -25,4 +25,12 @@ class LinkedPathTest {
         assertEquals("You've used 82% of your 5-hour limit", dev.pocketcode.app.ui.usageWarning(q(82.4)))
         assertEquals("You've reached your 5-hour limit", dev.pocketcode.app.ui.usageWarning(q(100.0, "exceeded")))
     }
+
+    @Test
+    fun worktrees() {
+        assertEquals("D:/projects/pdf-app", dev.pocketcode.app.ui.projectOf("D:\\projects\\pdf-app\\.claude\\worktrees\\silly-turing-4809fb"))
+        assertEquals("silly-turing-4809fb", dev.pocketcode.app.ui.worktreeOf("D:/projects/pdf-app/.claude/worktrees/silly-turing-4809fb/"))
+        assertEquals("D:/projects/pdf-app", dev.pocketcode.app.ui.projectOf("D:/projects/pdf-app"))
+        assertEquals(null, dev.pocketcode.app.ui.worktreeOf("D:/projects/pdf-app"))
+    }
 }

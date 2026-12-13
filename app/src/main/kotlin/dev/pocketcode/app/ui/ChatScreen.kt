@@ -403,7 +403,17 @@ fun ChatScreen(
             onDismiss = { sheet = null },
         ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
-        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { client.claudeQuota() }, { id, v -> act { client.setConfig(sessionId, id, v) } }) { picked ->
+        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { client.claudeQuota() }, { id, v -> act { client.setConfig(sessionId, id, v) } },
+            // Claude Code's /context and /compact; /clear starts a fresh conversation, here a new session in the same folder.
+            onContext = if (!claude) null else { what ->
+                sheet = null
+                when (what) {
+                    "details" -> act { client.prompt(sessionId, "/context") }
+                    "compact" -> act { client.prompt(sessionId, "/compact") }
+                    else -> act { onOpenSession(client.create(null, client.dirOf(sessionId), CodingApp.CLAUDE.id).id) }
+                }
+            },
+        ) { picked ->
             sheet = null
             if (picked != null && picked != chat.mode) act { client.setMode(sessionId, picked) }
         }
@@ -926,7 +936,9 @@ private val ClaudeOrange = Color(0xFFD97757)
 private fun ModeSheet(
     modes: List<AgentMode>, current: String?, config: List<ConfigOption>, context: Pair<Long, Long>?,
     quota: suspend () -> kotlinx.serialization.json.JsonObject,
-    onConfig: (String, String) -> Unit, onPick: (String?) -> Unit,
+    onConfig: (String, String) -> Unit,
+    onContext: ((String) -> Unit)? = null,
+    onPick: (String?) -> Unit,
 ) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
     val cs = MaterialTheme.colorScheme
     // Usage limits (5-hour, weekly, …), like Claude Code's usage view: label, how much is used, when it resets.
@@ -953,6 +965,13 @@ private fun ModeSheet(
         Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
             Text("Context  ${(f * 100).toInt()}%  ·  ${used / 1000}k of ${size / 1000}k tokens", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
             androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
+        }
+    }
+    onContext?.let { on ->
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            androidx.compose.material3.AssistChip(onClick = { on("details") }, label = { Text("What's in context") })
+            androidx.compose.material3.AssistChip(onClick = { on("compact") }, label = { Text("Compact") })
+            androidx.compose.material3.AssistChip(onClick = { on("clear") }, label = { Text("Clear: new session") })
         }
     }
     // Effort, fast mode and the rest: one row of choices each.

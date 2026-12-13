@@ -120,6 +120,25 @@ class BackgroundTaskTest {
     }
 }
 
+/** A session whose folder is gone (a removed worktree) still shows its chat, from the transcript, and can't be sent to. */
+class GoneFolderTest {
+    @Test
+    fun readsTheTranscript() = runBlocking {
+        val home = kotlin.io.path.createTempDirectory("claude-home").toFile()
+        val gone = File(home, "worktree-removed").path
+        File(home, "projects/x").mkdirs()
+        File(home, "projects/x/s1.jsonl").writeText(listOf(
+            """{"type":"user","uuid":"u1","message":{"role":"user","content":"make it blue"}}""",
+            """{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Done, it's blue."}],"stop_reason":"end_turn"}}""",
+        ).joinToString("\n"))
+        val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log"), claudeHome = home) { }
+        cc.remember("s1", gone)
+        val texts = cc.history("s1").filter { it.type == EventType.MESSAGE_DELTA }.map { it.data["text"]!!.jsonPrimitive.content }
+        assertEquals(listOf("make it blue", "Done, it's blue."), texts)
+        assertTrue(runCatching { cc.prompt("s1", "again", null, emptyList()) }.exceptionOrNull()?.message.orEmpty().contains("no longer exists"))
+    }
+}
+
 /** Lines Claude Desktop writes to a session's transcript, as the bridge passes them on while following it. */
 class FollowTest {
     @Test

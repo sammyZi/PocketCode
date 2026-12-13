@@ -202,6 +202,27 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
+        // A plain text box for commands: phone keyboards compose words instead of sending keys, which a terminal
+        // page can miss. Enter sends the line and runs it; empty, it's just Enter (for prompts and pagers).
+        var line by remember { mutableStateOf("") }
+        fun run() { send(line + "\r"); line = "" }
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.OutlinedTextField(
+                line, { line = it }, singleLine = true,
+                placeholder = { Text("Type a command", fontFamily = Mono) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { run() }),
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = ::run) { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_left), "Run") }
+        }
         ExtraKeys(ctrl, onCtrl = { ctrl = !ctrl }, onKey = ::send)
     }
 }

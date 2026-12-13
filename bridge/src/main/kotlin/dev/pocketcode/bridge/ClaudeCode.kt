@@ -51,7 +51,13 @@ import java.util.concurrent.atomic.AtomicLong
  * `@agentclientprotocol/claude-agent-acp`. Its sessions are Claude Code's own, the ones `claude` and
  * Claude Desktop's Code tab show, in every folder. Events come out as the same drafts OpenCode's do.
  */
-class ClaudeCode(private val command: List<String>, private val log: File, private val emit: suspend (Draft) -> Unit) {
+class ClaudeCode(
+    private val command: List<String>,
+    private val log: File,
+    /** Claude Code's own folder (transcripts under projects/). */
+    private val claudeHome: File = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path),
+    private val emit: suspend (Draft) -> Unit,
+) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val lock = Mutex()
     private var proc: Process? = null
@@ -217,6 +223,8 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
+        load(id)
+        check(id !in readOnly) { "This session's folder (${folders[id]}) no longer exists, so it can be read but not continued. Start a new session to carry on." }
         // A turn is running: steer it (Claude reads the message at its next step), as typing mid-turn in Claude Code does.
         if (id in running && files.isEmpty()) {
             val r = runCatching {
@@ -332,9 +340,25 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
 
     // ---- JSON-RPC ----
 
+    /** For tests: session [id] works in [folder]. */
+    internal fun remember(id: String, folder: String) { folders[id] = folder }
+
+    /** Sessions whose folder is gone (a worktree Claude Desktop removed): shown from their transcript, read-only. */
+    private val readOnly = ConcurrentHashMap.newKeySet<String>()
+
     private suspend fun load(id: String) {
-        if (id in live) return
+        if (id in live || id in readOnly) return
         synchronized(transcript) { transcript[id] = LinkedHashMap() }
+        // Claude Code won't open a session in a folder that no longer exists; its transcript still has the chat.
+        val folder = folders[id]
+        val saved = file(id)
+        if (folder != null && !File(folder).isDirectory && saved != null) {
+            val lines = saved.readLines()
+            replaying += id
+            try { lines.forEach { l -> runCatching { followed(id, ProtocolJson.parseToJsonElement(l).jsonObject) } } } finally { replaying -= id }
+            readOnly += id
+            return
+        }
         replaying += id
         val size = file(id)?.length()
         try {
@@ -641,7 +665,6 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
 
     // ---- Following sessions that Claude Desktop or the CLI is running ----
 
-    private val claudeHome = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path)
     private val paths = ConcurrentHashMap<String, File>()
     private val images = ConcurrentHashMap<String, Int>()
     /** Session -> bytes of its transcript file the adapter has seen (load or its own turn), and the phone has been sent. */

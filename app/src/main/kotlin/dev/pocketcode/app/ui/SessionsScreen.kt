@@ -264,7 +264,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     shown.filterNot { it.key in pinned }.groupBy { folderKey(it.session.directory) }.entries
                         .sortedByDescending { e -> e.value.maxOf { it.session.updatedAt } }
                         .forEach { (key, list) ->
-                            val path = list.first().session.directory
+                            val path = projectOf(list.first().session.directory)
                             item(key = "h:$key") { FolderHeader(folderName(path), list.size, open = key !in collapsed, modifier = Modifier.animateItem()) { scope.launch { app.store.mark("collapsed", key, key !in collapsed) } } }
                             if (key !in collapsed) row(list, showFolder = false)
                         }
@@ -339,7 +339,11 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 }
 
-private fun folderKey(dir: String) = dir.replace('\\', '/').trimEnd('/').lowercase()
+/** Claude Code worktrees live in `<project>/.claude/worktrees/<name>`: they belong with their project. */
+private val worktreeDir = Regex("^(.*)/\\.claude/worktrees/([^/]+)$")
+internal fun projectOf(dir: String) = dir.replace('\\', '/').trimEnd('/').let { d -> worktreeDir.matchEntire(d)?.groupValues?.get(1) ?: d }
+internal fun worktreeOf(dir: String) = worktreeDir.matchEntire(dir.replace('\\', '/').trimEnd('/'))?.groupValues?.get(2)
+private fun folderKey(dir: String) = projectOf(dir).lowercase()
 private fun folderName(dir: String) = dir.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { dir.ifEmpty { "No folder" } }
 
 /** The top of a folder's card: folder icon, name, session count and a chevron that folds it. Folded, the card is just this. */
@@ -413,7 +417,8 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                 busy -> "Working"
                 else -> null
             }
-            val parts = listOfNotNull(status, folder.takeIf { showFolder }, time.toString(), r.client.server.name.takeIf { showBridge })
+            val parts = listOfNotNull(status, worktreeOf(s.directory)?.let { "worktree $it" }, folder.takeIf { showFolder && worktreeOf(s.directory) == null },
+                time.toString(), r.client.server.name.takeIf { showBridge })
             Text(parts.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         leadingContent = if (busy) {
