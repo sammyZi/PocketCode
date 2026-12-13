@@ -68,6 +68,8 @@ data class ToolCall(
     val input: String = "",
     val status: ToolStatus,
     val output: String? = null,
+    /** For a file edit: what changed, as a unified diff (one hunk per edit), for "+3 −1" and the coloured lines. */
+    val patch: String? = null,
 )
 
 @Serializable

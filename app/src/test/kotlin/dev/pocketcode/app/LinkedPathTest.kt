@@ -19,7 +19,7 @@ class LinkedPathTest {
     @Test
     fun usageLine() {
         fun q(p: Double, status: String? = null) = kotlinx.serialization.json.Json.parseToJsonElement(
-            """{"pools":[{"meters":[{"label":"Weekly","usedPercent":20},{"label":"5-hour","usedPercent":$p${status?.let { ",\"status\":\"$it\"" } ?: ""}}]}]}""",
+            """{"pools":[{"meters":[{"label":"Weekly","usedPercent":20},{"label":"5-hour limit","usedPercent":$p${status?.let { ",\"status\":\"$it\"" } ?: ""}}]}]}""",
         ) as kotlinx.serialization.json.JsonObject
         assertEquals(null, dev.pocketcode.app.ui.usageWarning(q(40.0)))
         assertEquals("You've used 82% of your 5-hour limit", dev.pocketcode.app.ui.usageWarning(q(82.4)))

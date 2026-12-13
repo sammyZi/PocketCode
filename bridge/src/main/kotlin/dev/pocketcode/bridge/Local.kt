@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -132,6 +133,44 @@ object Local {
         return buildJsonObject {
             put("commit", hash); put("branch", branch); put("pushed", push && pushed == null)
             pushed?.let { put("pushError", it) }
+        }
+    }
+
+    /**
+     * An edit of [old] to [new] as one unified-diff hunk: the lines that differ, with up to 3 unchanged lines around
+     * them. ponytail: trims the common start and end instead of a full line diff; a change in two far-apart places
+     * shows as one block, which is fine for one edit's snippet.
+     */
+    fun patch(old: String, new: String): String? {
+        val a = if (old.isEmpty()) emptyList() else old.trimEnd('\n').lines()
+        val b = if (new.isEmpty()) emptyList() else new.trimEnd('\n').lines()
+        var start = 0
+        while (start < a.size && start < b.size && a[start] == b[start]) start++
+        var end = 0
+        while (end < a.size - start && end < b.size - start && a[a.size - 1 - end] == b[b.size - 1 - end]) end++
+        if (start == a.size && start == b.size) return null
+        val from = maxOf(0, start - 3)
+        val to = minOf(3, end)
+        val out = StringBuilder()
+        out.append("@@ -${from + 1},${a.size - end + to - from} +${from + 1},${b.size - end + to - from} @@\n")
+        for (i in from until start) out.append(' ').append(a[i]).append('\n')
+        for (i in start until a.size - end) out.append('-').append(a[i]).append('\n')
+        for (i in start until b.size - end) out.append('+').append(b[i]).append('\n')
+        for (i in a.size - end until a.size - end + to) out.append(' ').append(a[i]).append('\n')
+        return out.toString()
+    }
+
+    /** A Claude Code edit tool's input as a diff: Edit (old/new), MultiEdit (several), Write (the whole new file). */
+    fun patchOf(tool: String, input: JsonObject?): String? {
+        input ?: return null
+        fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+        return when (tool) {
+            "Edit" -> patch(s(input, "old_string") ?: return null, s(input, "new_string") ?: return null)
+            "MultiEdit" -> (input["edits"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { e ->
+                (e as? JsonObject)?.let { patch(s(it, "old_string").orEmpty(), s(it, "new_string").orEmpty()) }
+            }?.joinToString("")?.ifEmpty { null }
+            "Write" -> patch("", s(input, "content") ?: return null)
+            else -> null
         }
     }
 

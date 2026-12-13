@@ -43,4 +43,13 @@ class LocalTest {
         assertTrue(Local.diff(wt).isEmpty())
         assertTrue(runCatching { Local.commit(wt, """{"message":" "}""") }.isFailure)
     }
+
+    @Test
+    fun editsBecomeDiffs() {
+        val p = Local.patch("a\nb\nc\nd\ne\n", "a\nb\nC\nC2\nd\ne\n")!!
+        assertEquals(listOf("@@ -1,5 +1,6 @@", " a", " b", "-c", "+C", "+C2", " d", " e"), p.trimEnd().lines())
+        assertEquals(null, Local.patch("same", "same"))
+        val w = Local.patchOf("Write", kotlinx.serialization.json.Json.parseToJsonElement("""{"file_path":"x","content":"one\ntwo"}""") as kotlinx.serialization.json.JsonObject)!!
+        assertEquals(listOf("+one", "+two"), w.trimEnd().lines().drop(1))
+    }
 }

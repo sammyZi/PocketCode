@@ -621,7 +621,11 @@ class ClaudeCode(
                     ?: (t["content"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.obj("content")?.str("text") }?.joinToString("\n")?.ifBlank { null })
                     // ponytail: output capped at 4k chars per event, like OpenCode's
                     ?.take(4_000)
-                val call = ToolCall(lastMessage[sid] ?: callId, callId, name, (t["title"] as? JsonPrimitive)?.contentOrNull, (t["rawInput"] as? JsonObject)?.let(::inputText).orEmpty(), status, output)
+                // A file edit: ACP's diff content (old and new text), else the tool's own input.
+                val patch = (t["content"] as? JsonArray)?.mapNotNull { c -> (c as? JsonObject)?.takeIf { it.str("type") == "diff" } }
+                    ?.mapNotNull { d -> Local.patch(d.str("oldText").orEmpty(), d.str("newText").orEmpty()) }?.joinToString("")?.ifEmpty { null }
+                    ?: Local.patchOf(name, t["rawInput"] as? JsonObject)
+                val call = ToolCall(lastMessage[sid] ?: callId, callId, name, (t["title"] as? JsonPrimitive)?.contentOrNull, (t["rawInput"] as? JsonObject)?.let(::inputText).orEmpty(), status, output, patch)
                 publish(sid, Draft(sid, EventType.TOOL_CALL, toData(call)), callId)
             }
             "plan" -> {
@@ -780,7 +784,8 @@ class ClaudeCode(
                         }
                         "tool_use" -> {
                             val id = b.str("id") ?: return@forEach
-                            val call = ToolCall(msg, id, b.str("name") ?: "tool", null, b.obj("input")?.let(::inputText).orEmpty(), ToolStatus.RUNNING)
+                            val call = ToolCall(msg, id, b.str("name") ?: "tool", null, b.obj("input")?.let(::inputText).orEmpty(), ToolStatus.RUNNING,
+                                patch = Local.patchOf(b.str("name").orEmpty(), b.obj("input")))
                             followedTools[id] = call
                             publish(sid, Draft(sid, EventType.TOOL_CALL, toData(call)), id)
                         }

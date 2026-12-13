@@ -329,7 +329,11 @@ fun ChatScreen(
                                 label = { Text(if (running == 1) "1 background task" else "$running background tasks") },
                                 leadingIcon = { androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp) },
                             )
-                            limit?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
+                            limit?.let {
+                                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(it, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                                }
+                            }
                         }
                     }
                     chat.questions.forEach { q ->
@@ -349,6 +353,8 @@ fun ChatScreen(
                         suggestion = chat.suggestion.takeIf { claude },
                         onModel = { picking = true },
                         onAgent = { sheet = if (claude) "modes" else "agents" },
+                        contextUse = chat.context,
+                        onContext = if (claude) ({ sheet = "context" }) else null,
                         onStop = { act { client.interrupt(sessionId) } },
                         onSend = { t, f -> send(t, f) },
                     )
@@ -403,17 +409,16 @@ fun ChatScreen(
             onDismiss = { sheet = null },
         ) { sheet = null; act { client.redo(sessionId); snack.showSnackbar("Redone.") } }
         "children" -> ChildrenSheet(children, onDismiss = { sheet = null }) { sheet = null; onOpenSession(it) }
-        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, chat.context, { client.claudeQuota() }, { id, v -> act { client.setConfig(sessionId, id, v) } },
-            // Claude Code's /context and /compact; /clear starts a fresh conversation, here a new session in the same folder.
-            onContext = if (!claude) null else { what ->
-                sheet = null
-                when (what) {
-                    "details" -> act { client.prompt(sessionId, "/context") }
-                    "compact" -> act { client.prompt(sessionId, "/compact") }
-                    else -> act { onOpenSession(client.create(null, client.dirOf(sessionId), CodingApp.CLAUDE.id).id) }
-                }
-            },
-        ) { picked ->
+        // Claude Code's /context and /compact; /clear starts a fresh conversation, here a new session in the same folder.
+        "context" -> ContextSheet(chat.context, { client.claudeQuota() }, onContext = { what ->
+            sheet = null
+            when (what) {
+                "details" -> act { client.prompt(sessionId, "/context") }
+                "compact" -> act { client.prompt(sessionId, "/compact") }
+                else -> act { onOpenSession(client.create(null, client.dirOf(sessionId), CodingApp.CLAUDE.id).id) }
+            }
+        }) { sheet = null }
+        "modes" -> ModeSheet(chat.modes, chat.mode, chat.config, { id, v -> act { client.setConfig(sessionId, id, v) } }) { picked ->
             sheet = null
             if (picked != null && picked != chat.mode) act { client.setMode(sessionId, picked) }
         }
@@ -546,6 +551,9 @@ private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (tools > 0) Text("  · $tools ${if (tools == 1) "tool" else "tools"}", style = MaterialTheme.typography.bodySmall, color = cs.outline, maxLines = 1)
+                // Lines the edits in this stretch added and removed, like Claude Code Desktop's "Edited 2 files +16 −3".
+                val (add, del) = steps.items.filterIsInstance<ToolItem>().map { lineCounts(it.call.patch) }.fold(0 to 0) { x, y -> (x.first + y.first) to (x.second + y.second) }
+                if (add + del > 0) ChangeCounts(add, del, Modifier.padding(start = 6.dp))
                 chevron()
             }
         }
@@ -665,15 +673,47 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                val (add, del) = remember(call.patch) { lineCounts(call.patch) }
+                if (add + del > 0) ChangeCounts(add, del)
                 Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Collapse" else "Expand", Modifier.size(18.dp))
             }
             if (open) {
-                if (call.input.isNotBlank()) CodeBlock(call.input)
-                call.output?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
+                val patch = call.patch
+                if (patch != null) {
+                    // The edit itself: removed lines red, added green, as in the Changes screen.
+                    if (call.input.isNotBlank()) Text(call.input, fontFamily = Mono, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.StartEllipsis, modifier = Modifier.padding(top = Space.s))
+                    val lines = remember(patch) { dev.pocketcode.app.parseDiff(patch) }
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(top = Space.s).fillMaxWidth()) {
+                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                            lines.forEach { DiffRow(it) }
+                        }
+                    }
+                    call.output?.takeIf { it.isNotBlank() && call.status == ToolStatus.FAILED }?.let { CodeBlock(it) }
+                } else {
+                    if (call.input.isNotBlank()) CodeBlock(call.input)
+                    call.output?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
+                }
             }
         }
     }
 }
+
+/** Lines added and removed by a unified diff. */
+internal fun lineCounts(patch: String?): Pair<Int, Int> {
+    if (patch == null) return 0 to 0
+    val lines = patch.lines().filterNot { it.startsWith("+++") || it.startsWith("---") }
+    return lines.count { it.startsWith("+") } to lines.count { it.startsWith("-") }
+}
+
+@Composable
+private fun ChangeCounts(add: Int, del: Int, modifier: Modifier = Modifier) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (add > 0) Text("+$add", style = MaterialTheme.typography.labelMedium, color = DiffGreen)
+    if (del > 0) Text("−$del", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+}
+
+/** Added lines' count, green whatever the chat's accent (Claude's orange would read as a warning). */
+private val DiffGreen = Color(0xFF4CAF50)
 
 @Composable
 private fun CodeBlock(text: String) {
@@ -711,6 +751,9 @@ private fun Composer(
     busy: Boolean,
     onModel: () -> Unit,
     onAgent: () -> Unit,
+    /** Claude Code: how full the context is (a ring in the bar, like Desktop's), tap for details and limits. */
+    contextUse: Pair<Long, Long>? = null,
+    onContext: (() -> Unit)? = null,
     onStop: () -> Unit,
     onSend: (String, List<Attachment>) -> Unit,
 ) {
@@ -812,6 +855,16 @@ private fun Composer(
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
             }
             Spacer(Modifier.weight(0.01f))
+            onContext?.let { open ->
+                val f = contextUse?.let { (u, sz) -> (u.toFloat() / sz.coerceAtLeast(1)).coerceIn(0f, 1f) } ?: 0f
+                IconButton(onClick = open, modifier = Modifier.size(40.dp)) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        progress = { f }, Modifier.size(20.dp), strokeWidth = 3.dp,
+                        color = when { f > 0.85f -> c.error; f > 0.6f -> PlanYellow; else -> c.primary },
+                        trackColor = c.outlineVariant,
+                    )
+                }
+            }
             IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }, modifier = Modifier.size(40.dp)) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_paperclip), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
@@ -930,17 +983,34 @@ private fun Confirm(title: String, text: String, action: String, onDismiss: () -
 private val PlanYellow = Color(0xFFEBCB8B)
 private val ClaudeOrange = Color(0xFFD97757)
 
-/** Claude Code's permission modes, as Claude Code Desktop offers them under the prompt. */
+/** How full the context is and the account's usage limits, like Claude Code Desktop's context panel, with its actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModeSheet(
-    modes: List<AgentMode>, current: String?, config: List<ConfigOption>, context: Pair<Long, Long>?,
+private fun ContextSheet(
+    context: Pair<Long, Long>?,
     quota: suspend () -> kotlinx.serialization.json.JsonObject,
-    onConfig: (String, String) -> Unit,
-    onContext: ((String) -> Unit)? = null,
-    onPick: (String?) -> Unit,
-) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
+    onContext: (String) -> Unit,
+    onDismiss: () -> Unit,
+) = ModalBottomSheet(onDismissRequest = onDismiss) {
     val cs = MaterialTheme.colorScheme
+    Text("Context", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
+    if (context == null) Text("Claude Code reports this after its first reply.", Modifier.padding(horizontal = Space.l), color = cs.onSurfaceVariant)
+    // How full the context is, like Claude Code's context indicator.
+    context?.let { (used, size) ->
+        val f = (used.toFloat() / size).coerceIn(0f, 1f)
+        Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+            Text("Context  ${(f * 100).toInt()}%  ·  ${used / 1000}k of ${size / 1000}k tokens", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
+        }
+    }
+    onContext.let { on ->
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            androidx.compose.material3.AssistChip(onClick = { on("details") }, label = { Text("What's in context") })
+            androidx.compose.material3.AssistChip(onClick = { on("compact") }, label = { Text("Compact") })
+            androidx.compose.material3.AssistChip(onClick = { on("clear") }, label = { Text("Clear: new session") })
+        }
+    }
+    Text("Usage limits", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = Space.l, end = Space.l, top = Space.l))
     // Usage limits (5-hour, weekly, …), like Claude Code's usage view: label, how much is used, when it resets.
     var meters by remember { mutableStateOf<List<Triple<String, Float, String?>>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -959,21 +1029,17 @@ private fun ModeSheet(
             androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
         }
     }
-    // How full the context is, like Claude Code's context indicator.
-    context?.let { (used, size) ->
-        val f = (used.toFloat() / size).coerceIn(0f, 1f)
-        Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
-            Text("Context  ${(f * 100).toInt()}%  ·  ${used / 1000}k of ${size / 1000}k tokens", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-            androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 6.dp), color = if (f > 0.85f) cs.error else cs.primary)
-        }
-    }
-    onContext?.let { on ->
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            androidx.compose.material3.AssistChip(onClick = { on("details") }, label = { Text("What's in context") })
-            androidx.compose.material3.AssistChip(onClick = { on("compact") }, label = { Text("Compact") })
-            androidx.compose.material3.AssistChip(onClick = { on("clear") }, label = { Text("Clear: new session") })
-        }
-    }
+    Spacer(Modifier.padding(bottom = Space.l))
+}
+
+/** Claude Code's permission modes, as Claude Code Desktop offers them under the prompt. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModeSheet(
+    modes: List<AgentMode>, current: String?, config: List<ConfigOption>,
+    onConfig: (String, String) -> Unit,
+    onPick: (String?) -> Unit,
+) = ModalBottomSheet(onDismissRequest = { onPick(null) }) {
     // Effort, fast mode and the rest: one row of choices each.
     config.forEach { o ->
         Text(o.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = Space.l, end = Space.l, top = Space.m))
@@ -1071,7 +1137,8 @@ internal fun usageWarning(quota: kotlinx.serialization.json.JsonObject): String?
     val m = meters.maxByOrNull { it.str("usedPercent")?.toDoubleOrNull() ?: 0.0 } ?: return null
     val used = m.str("usedPercent")?.toDoubleOrNull() ?: return null
     if (used < 75 && m.str("status") != "exceeded") return null
-    val label = (m.str("label") ?: "usage").replaceFirstChar { it.lowercase() }
+    // Claude's labels already say "limit" ("5-hour limit"): don't say it twice.
+    val label = (m.str("label") ?: "usage").replaceFirstChar { it.lowercase() }.removeSuffix(" limit").removeSuffix(" Limit")
     val reset = m.str("resetsAt")?.let { runCatching { java.time.OffsetDateTime.parse(it).atZoneSameInstant(java.time.ZoneId.systemDefault()) }.getOrNull() }
         ?.let { java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").format(it) }
     val head = if (used >= 100 || m.str("status") == "exceeded") "You've reached your $label limit" else "You've used ${used.toInt()}% of your $label limit"
