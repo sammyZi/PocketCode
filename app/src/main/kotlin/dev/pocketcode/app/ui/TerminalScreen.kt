@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -84,6 +85,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         // Sticky Ctrl turns the next letter into its control code, like Termux.
         var out = if (ctrl && s.length == 1 && s[0].isLetter()) { ctrl = false; (s[0].uppercaseChar().code - 64).toChar().toString() } else s
         if (alt) { alt = false; out = "\u001b" + out } // Alt: Esc before the key, as terminals take it
+        tlog("send ${out.length} chars: ${out.take(40).map { if (it < ' ') "^" + (it.code + 64).toChar() else it.toString() }.joinToString("")}")
         input.trySend(out)
     }
 
@@ -117,12 +119,15 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     LaunchedEffect(current, ready) {
         val id = current ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
+        tlog("connect $id size=$size")
         web?.evaluateJavascript("reset()", null)
         status = ""
         sendSize(id, size)
         runCatching {
             client.pty(id, dir) {
-                val writer = launch { for (s in input) outgoing.send(Frame.Text(s)) }
+                tlog("socket open")
+                var got = 0L
+                val writer = launch { for (s in input) { outgoing.send(Frame.Text(s)); tlog("sent frame") } }
                 try {
                     for (f in incoming) {
                         val bytes = when (f) {
@@ -130,6 +135,8 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             is Frame.Binary -> f.readBytes().takeUnless { it.firstOrNull() == 0.toByte() } ?: continue // 0x00 + JSON = control frame
                             else -> continue
                         }
+                        got += bytes.size
+                        tlog("got ${bytes.size} bytes (total $got): ${String(bytes).take(60).replace("\u001b", "\\e").replace("\r", "\\r").replace("\n", "\\n")}")
                         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                         web?.post { web?.evaluateJavascript("w('$b64')", null) }
                     }
@@ -138,14 +145,17 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                 }
             }
             status = "Terminal closed"
-        }.onFailure { status = "Disconnected: ${it.message}" }
+            tlog("socket closed")
+        }.onFailure { status = "Disconnected: ${it.message}"; tlog("socket failed: $it") }
     }
 
     val bridge = remember {
         object {
             @JavascriptInterface fun ready(cols: Int, rows: Int) { scope.launch { size = cols to rows; ready = true } }
             @JavascriptInterface fun input(d: String) = send(d)
+            @JavascriptInterface fun log(m: String) { tlog("page: $m") }
             @JavascriptInterface fun resize(cols: Int, rows: Int) {
+                tlog("resize $cols x $rows")
                 scope.launch { size = cols to rows; current?.let { sendSize(it, size) } }
             }
         }
@@ -176,7 +186,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                 }
                 HorizontalDivider(color = Color(0xFF2A2A2A))
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    DrawerAction(Lucide.drawable.lucide_ic_plus, "New session") {
+                    DrawerAction(Lucide.drawable.lucide_ic_plus, "New") {
                         scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } }
                     }
                     DrawerAction(Lucide.drawable.lucide_ic_keyboard, "Keyboard") {
@@ -185,7 +195,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             (w.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(w, 0) }
                     }
                     DrawerAction(Lucide.drawable.lucide_ic_clipboard_paste, "Paste") { clipboard.getText()?.text?.let(::send); scope.launch { drawer.close() } }
-                    DrawerAction(Lucide.drawable.lucide_ic_x, "Close session") {
+                    DrawerAction(Lucide.drawable.lucide_ic_x, "Close") {
                         val id = current ?: return@DrawerAction
                         scope.launch {
                             runCatching { client.oc("pty/$id", HttpMethod.Delete, directory = dir); reload() }
@@ -198,6 +208,25 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         },
     ) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+            // A slim bar: the way back, and the sessions drawer for anyone who doesn't know to swipe from the edge.
+            Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF0D0D0D)), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { scope.launch { drawer.open() } }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(painterResource(Lucide.drawable.lucide_ic_panel_left), "Sessions", tint = Color.White, modifier = Modifier.size(18.dp))
+                    val p = ptys.firstOrNull { it.id == current }
+                    Text(p?.let { if (it.desktop) it.title else "Terminal ${ptys.filter { o -> !o.desktop }.indexOf(it) + 1}" } ?: "Terminal",
+                        color = Color.White, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text("${ptys.size}", color = Color.Black, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.background(Color(0xFF80DEEA), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp))
+                }
+                IconButton(onClick = { scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } } }) {
+                    Icon(painterResource(Lucide.drawable.lucide_ic_plus), "New session", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
             if (status.isNotBlank()) Text(status, color = Color(0xFFFFB74D), fontFamily = Mono, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).padding(horizontal = 8.dp, vertical = 4.dp))
             AndroidView(
@@ -212,7 +241,8 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                         web = this
                     }
                 },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                // Any change of the view's size (keyboard, drawer, rotation) re-measures the terminal in characters.
+                modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { web?.evaluateJavascript("window.fitNow && fitNow()", null) },
             )
             // Swipe the keys left for a text box, like Termux: what the phone's keyboard composes goes in whole.
             val pager = androidx.compose.foundation.pager.rememberPagerState { 2 }
@@ -247,6 +277,9 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
     }
 }
 
+/** The terminal's own trail in the phone's log (tag PocketTerm), to look into what a session did. */
+private fun tlog(m: String) { android.util.Log.i("PocketTerm", m) }
+
 @Composable
 private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> Unit) {
     Column(
@@ -263,7 +296,7 @@ private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> U
 private fun DrawerAction(icon: Int, label: String, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(painterResource(icon), null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Text(label, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall)
+        Text(label, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

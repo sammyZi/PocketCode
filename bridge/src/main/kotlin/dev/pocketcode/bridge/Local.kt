@@ -113,6 +113,34 @@ object Local {
      * Commits everything changed in [folder] with the message in [body] (`{"message", "push"}`); pushes the branch
      * when asked (setting its upstream the first time). Returns what happened, for the phone to show.
      */
+    /**
+     * A commit message for the folder's uncommitted changes, written by Claude (`claude -p`, Haiku, no tools, nothing
+     * saved) from the diff, as Claude Desktop offers. Without the CLI, or if it fails: "Update a.kt, b.kt".
+     */
+    fun commitMessage(folder: String, claude: String = "claude"): String {
+        fun git(vararg args: String) = ProcessBuilder(listOf("git", "-C", folder) + args).redirectErrorStream(true).start()
+            .let { p -> p.inputStream.bufferedReader().readText().also { p.waitFor(60, TimeUnit.SECONDS) } }
+        val files = git("status", "--porcelain").lines().filter { it.length > 3 }.map { it.substring(3).trim().trim('"').substringAfterLast(" -> ") }
+        val names = files.map { it.substringAfterLast('/') }.distinct()
+        val plain = when {
+            names.isEmpty() -> "Update files"
+            names.size <= 3 -> "Update " + names.joinToString(", ")
+            else -> "Update ${names.take(2).joinToString(", ")} and ${names.size - 2} more"
+        }
+        // ponytail: the diff is cut at 40 KB; enough for a one-line message.
+        val diff = git("diff", "HEAD").take(40_000) + "\nNew files: " + git("ls-files", "--others", "--exclude-standard").lines().take(30).joinToString(", ")
+        return runCatching {
+            val p = ProcessBuilder(claude, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "")
+                .directory(File(folder)).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            p.outputStream.bufferedWriter().use {
+                it.write("Write a git commit message for this diff: one line, imperative mood, under 72 characters. Reply with the message only.\n\n$diff")
+            }
+            val out = p.inputStream.bufferedReader().readText()
+            check(p.waitFor(90, TimeUnit.SECONDS) && p.exitValue() == 0)
+            out.lines().map { it.trim().trim('`', '"', '\'') }.firstOrNull { it.isNotBlank() }!!.take(120)
+        }.getOrDefault(plain)
+    }
+
     fun commit(folder: String, body: String): JsonObject {
         val o = kotlinx.serialization.json.Json.parseToJsonElement(body) as JsonObject
         val message = (o["message"] as? JsonPrimitive)?.content?.trim().orEmpty()

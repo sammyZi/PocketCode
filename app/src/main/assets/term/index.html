@@ -24,16 +24,20 @@
       brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4',
     },
   });
+  window.onerror = (m, src, line) => Android.log('error: ' + m + ' at ' + line);
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(document.getElementById('t'));
   term.onData(d => Android.input(d));
-  term.onResize(s => Android.resize(s.cols, s.rows));
+  // A size under 2 rows is the page measured before its view had a height: not one to give the shell.
+  term.onResize(s => { if (s.rows > 1) Android.resize(s.cols, s.rows); });
   const decoder = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   window.w = (b64) => term.write(decoder(b64));
   window.reset = () => term.reset();
   window.setFont = (px) => { term.options.fontSize = px; fit.fit(); };
-  new ResizeObserver(() => fit.fit()).observe(document.getElementById('t'));
+  window.fitNow = () => { try { fit.fit(); } catch (e) {} };
+  new ResizeObserver(fitNow).observe(document.getElementById('t'));
+  window.addEventListener('resize', fitNow);
   // Pinch to change the text size, like Termux.
   let pinch = null;
   const gap = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
@@ -44,9 +48,9 @@
     if (size !== term.options.fontSize) { term.options.fontSize = size; fit.fit(); }
   }, { passive: true });
   document.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; }, { passive: true });
-  fit.fit();
-  term.focus();
-  Android.ready(term.cols, term.rows);
+  // Tell the app the size only once the view has one (it can measure 0 high the first time round).
+  const start = () => { fitNow(); if (term.rows > 1) { term.focus(); Android.ready(term.cols, term.rows); } else setTimeout(start, 50); };
+  start();
 </script>
 </body>
 </html>

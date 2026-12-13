@@ -110,7 +110,8 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
             }
         }
     }
-    if (committing) CommitDialog(diff.size, onDismiss = { committing = false }) { message, push ->
+    if (committing) CommitDialog(diff.size, suggest = { client.oc("vcs/commit-message", HttpMethod.Post, buildJsonObject { }, folder).jsonObject.str("message").orEmpty() },
+        onDismiss = { committing = false }) { message, push ->
         committing = false
         scope.launch {
             runCatching {
@@ -191,24 +192,65 @@ private fun annotate(sign: String, l: DiffLine, strong: Color): AnnotatedString 
     }
 }
 
-/** The commit pop-up: a message, and whether to push the branch afterwards. */
+/**
+ * The commit pop-up: the message (Claude writes one from the diff as it opens, unless you start typing first; the chip
+ * writes it again) and whether to push the branch afterwards.
+ */
 @Composable
-private fun CommitDialog(files: Int, onDismiss: () -> Unit, onCommit: (String, Boolean) -> Unit) {
+private fun CommitDialog(files: Int, suggest: suspend () -> String, onDismiss: () -> Unit, onCommit: (String, Boolean) -> Unit) {
     var message by remember { mutableStateOf("") }
+    var typed by remember { mutableStateOf(false) }
     var push by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    var tries by remember { mutableStateOf(0) }
+    LaunchedEffect(tries) {
+        writing = true
+        runCatching { suggest() }.onSuccess { if (!typed || tries > 0) { message = it; typed = false } }
+        writing = false
+    }
+    val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Commit $files ${if (files == 1) "file" else "files"}") },
+        icon = { Icon(painterResource(Lucide.drawable.lucide_ic_git_commit_horizontal), null) },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Commit changes")
+                Text("$files ${if (files == 1) "file" else "files"}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(message, { message = it }, label = { Text("Commit message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth().clickable { push = !push }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Push after committing", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    androidx.compose.material3.Switch(push, { push = it })
+            Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                OutlinedTextField(
+                    message, { message = it; typed = true },
+                    placeholder = { Text(if (writing) "Writing a message…" else "What changed and why") },
+                    minLines = 3, maxLines = 6, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.material3.AssistChip(
+                    onClick = { tries++ }, enabled = !writing,
+                    label = { Text(if (writing) "Writing…" else "Write it for me") },
+                    leadingIcon = {
+                        if (writing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Icon(painterResource(Lucide.drawable.lucide_ic_sparkles), null, Modifier.size(16.dp))
+                    },
+                )
+                androidx.compose.material3.Surface(color = cs.surfaceContainerHigh, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.clickable { push = !push }.padding(horizontal = Space.m, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                        Icon(painterResource(Lucide.drawable.lucide_ic_upload), null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text("Push after committing", style = MaterialTheme.typography.bodyLarge)
+                            Text("Sends this branch to origin", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        androidx.compose.material3.Switch(push, { push = it })
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(enabled = message.isNotBlank(), onClick = { onCommit(message.trim(), push) }) { Text(if (push) "Commit and push" else "Commit") } },
+        confirmButton = {
+            androidx.compose.material3.Button(enabled = message.isNotBlank(), onClick = { onCommit(message.trim(), push) }) {
+                Text(if (push) "Commit and push" else "Commit")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

@@ -317,9 +317,13 @@ fun main(args: Array<String>) {
                         // Not "path": OpenCode routes take a ?path= query parameter, and Ktor merges both into call.parameters.
                         val path = call.pathParameters.getAll("ocPath").orEmpty().joinToString("/")
                         // Commit (and push) from the phone, on any bridge: git on this computer, in a folder it knows.
-                        if (path == "vcs/commit") {
+                        if (path == "vcs/commit" || path == "vcs/commit-message") {
                             val q = call.request.queryParameters["directory"]
                             val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                            if (path == "vcs/commit-message") {
+                                val m = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Local.commitMessage(folder) }
+                                return@authed call.respondText(kotlinx.serialization.json.JsonObject(mapOf("message" to kotlinx.serialization.json.JsonPrimitive(m))).toString(), ContentType.Application.Json)
+                            }
                             val res = runCatching { Local.commit(folder, call.receiveText()) }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Commit failed", status = HttpStatusCode.BadRequest) }
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)

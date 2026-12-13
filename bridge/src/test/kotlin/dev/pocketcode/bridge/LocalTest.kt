@@ -52,4 +52,14 @@ class LocalTest {
         val w = Local.patchOf("Write", kotlinx.serialization.json.Json.parseToJsonElement("""{"file_path":"x","content":"one\ntwo"}""") as kotlinx.serialization.json.JsonObject)!!
         assertEquals(listOf("--- /dev/null", "+++ b/x", "@@ -1,0 +1,2 @@", "+one", "+two"), w.trimEnd().lines())
     }
+
+    @Test
+    fun commitMessageFallsBackToTheFileNames() {
+        val repo = kotlin.io.path.createTempDirectory("msg").toFile()
+        fun git(vararg a: String) = ProcessBuilder(listOf("git", "-C", repo.path) + a).start().waitFor()
+        git("init", "-q"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start")
+        File(repo, "a.kt").writeText("x")
+        // No Claude CLI under this name: the plain message.
+        assertEquals("Update a.kt", Local.commitMessage(repo.path, claude = "no-such-claude-cli"))
+    }
 }
