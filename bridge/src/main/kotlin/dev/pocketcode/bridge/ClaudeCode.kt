@@ -139,7 +139,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     suspend fun history(id: String): List<Draft> {
         load(id)
         // Ends with whether a turn is running, so a reopened chat shows Stop (or not) correctly.
-        return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() } + Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(id in running)))
+        return synchronized(transcript) { transcript[id]?.values?.toList().orEmpty() } + Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(id in running || id in elsewhere)))
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
@@ -191,6 +191,23 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
         } }
     }
 
+    /**
+     * Whether the transcript's last message leaves a turn open (a prompt or tool result waiting, or a reply that
+     * didn't stop), written in the last two minutes.
+     */
+    // ponytail: a turn Desktop abandoned mid-way reads as working until the next line; a timeout if that shows up
+    internal fun midTurn(f: File): Boolean {
+        if (System.currentTimeMillis() - f.lastModified() > 120_000) return false
+        val tail = java.io.RandomAccessFile(f, "r").use { r ->
+            val from = maxOf(0L, r.length() - 262_144)
+            r.seek(from); ByteArray((r.length() - from).toInt()).also { r.readFully(it) }
+        }.decodeToString()
+        val last = tail.lines().asReversed().firstNotNullOfOrNull { l ->
+            runCatching { ProtocolJson.parseToJsonElement(l) as JsonObject }.getOrNull()?.takeIf { it.str("type") in setOf("user", "assistant") && it.str("isSidechain") != "true" }
+        } ?: return false
+        return last.str("type") == "user" || last.obj("message")?.str("stop_reason") !in setOf("end_turn", "stop_sequence", "max_tokens", "refusal")
+    }
+
     /** Takes an ask's card off phones and out of history, as declined. */
     suspend fun resolved(sid: String, approvalId: String) {
         asks.remove(approvalId)
@@ -238,6 +255,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
             publishDiff(id)
             live += id
             size?.let { synced[id] = it; offsets[id] = it }
+            file(id)?.let { if (midTurn(it)) elsewhere += id else elsewhere -= id }
             follow(id)
         } finally {
             replaying -= id
@@ -417,6 +435,9 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     private val offsets = ConcurrentHashMap<String, Long>()
     /** Sessions with a phone turn running in the adapter: it streams those itself, so the file isn't followed then. */
     private val running = ConcurrentHashMap.newKeySet<String>()
+    /** Sessions Claude Desktop or the CLI is mid-turn in, from their transcript. */
+    private val elsewhere = ConcurrentHashMap.newKeySet<String>()
+    private val queuedShown = ConcurrentHashMap.newKeySet<String>()
     private val following = ConcurrentHashMap.newKeySet<String>()
     private val followedTools = ConcurrentHashMap<String, ToolCall>()
 
@@ -452,6 +473,17 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
     /** One transcript line as drafts, keyed like the adapter's replay so nothing shows twice. */
     internal suspend fun followed(sid: String, r: JsonObject) {
         if (r.str("isSidechain") == "true" || r.str("isMeta") == "true") return
+        // Typed in Desktop while a turn ran: an "enqueue" line at once, a queued_command attachment when Claude takes
+        // it. Shown from whichever comes first, once.
+        if (r.str("type") == "queue-operation" || r.str("type") == "attachment") {
+            val text = when (r.str("type")) {
+                "queue-operation" -> r.str("content")?.takeIf { r.str("operation") == "enqueue" }
+                else -> r.obj("attachment")?.takeIf { it.str("type") == "queued_command" && it.str("commandMode") != "bash" }?.str("prompt")
+            }?.trim()?.takeUnless { it.isEmpty() || it.startsWith("<") } ?: return
+            val key = "queued:${text.hashCode()}"
+            if (queuedShown.add("$sid/$key")) publish(sid, Draft(sid, EventType.MESSAGE_DELTA, toData(MessageDelta(key, key, "user", text))), key)
+            return
+        }
         val m = r.obj("message") ?: return
         val blocks = (m["content"] as? JsonArray)?.mapNotNull { it as? JsonObject }
             ?: m.str("content")?.let { listOf(buildJsonObject { put("type", "text"); put("text", it) }) } ?: return
@@ -480,7 +512,10 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                         }
                     }
                 }
-                if (asked) publish(sid, Draft(sid, EventType.SESSION_STATUS, toData(SessionStatus(true))))
+                if (asked) {
+                    elsewhere += sid
+                    publish(sid, Draft(sid, EventType.SESSION_STATUS, toData(SessionStatus(true))))
+                }
             }
             "assistant" -> {
                 val msg = m.str("id") ?: r.str("uuid") ?: return
@@ -509,6 +544,7 @@ class ClaudeCode(private val command: List<String>, private val log: File, priva
                     publish(sid, Draft(sid, EventType.MESSAGE_FINAL, toData(MessageFinal(msg, "assistant", m.str("model")))), "final:$msg")
                     publishDiff(sid)
                 }
+                if (done) elsewhere -= sid else elsewhere += sid
                 publish(sid, Draft(sid, EventType.SESSION_STATUS, toData(SessionStatus(!done))))
             }
         }

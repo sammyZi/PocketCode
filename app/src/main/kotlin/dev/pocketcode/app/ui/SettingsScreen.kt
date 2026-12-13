@@ -138,7 +138,7 @@ fun SettingsScreen() {
                 Item(Lucide.drawable.lucide_ic_info, "Version", version ?: "—")
                 Divider()
                 Item(
-                    Lucide.drawable.lucide_ic_sparkles, "Show the intro again", "The three welcome screens",
+                    Lucide.drawable.lucide_ic_rotate_ccw, "Show the intro again", "The three welcome screens",
                     Modifier.clickable { app.scope.launch { app.store.setOnboarded(false) } },
                 ) { Trailing(Lucide.drawable.lucide_ic_chevron_right) }
                 Divider()

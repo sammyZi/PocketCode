@@ -147,7 +147,12 @@ fun ChatScreen(
     val choice = client.modelChoice.collectAsState().value[sessionId]
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
     // Claude Code runs through the bridge's ACP adapter: chat, approvals, models and to-dos, none of OpenCode's session tools.
-    val claude = sessions.firstOrNull { it.id == sessionId }?.agent == CodingApp.CLAUDE.id
+    // Decided once per chat: a list refresh that briefly lacks the session must not swap the whole screen (and the
+    // voice recorder in it) between two layouts. A Claude-only bridge's sessions are all Claude Code's.
+    val agentOf = sessions.firstOrNull { it.id == sessionId }?.agent
+    val claude = rememberSaveable(sessionId, agentOf != null) {
+        agentOf?.let { it == CodingApp.CLAUDE.id } ?: (!client.server.direct && "opencode" !in client.apps)
+    }
     // Claude Code chats wear Claude's orange, like Claude Code Desktop: buttons, ticks, tool names, the activity line.
     val cs0 = MaterialTheme.colorScheme
     if (claude && cs0.primary != ClaudeOrange) {
@@ -425,7 +430,7 @@ private fun ActivityLine(latest: Item?, modifier: Modifier, trailing: @Composabl
     val cs = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(glyphs[tick % glyphs.length].toString(), color = cs.tertiary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(22.dp))
-        Text(activity(latest) + "…", color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+        Text(activity(latest), color = cs.tertiary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text("  ${secs}s", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
         trailing()
@@ -472,7 +477,7 @@ private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
         Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }) {
             if (live) ActivityLine(steps.items.last(), Modifier, chevron)
             else Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(if (failed) Lucide.drawable.lucide_ic_circle_alert else Lucide.drawable.lucide_ic_sparkles), null,
+                Icon(painterResource(if (failed) Lucide.drawable.lucide_ic_circle_alert else Lucide.drawable.lucide_ic_brain), null,
                     Modifier.padding(end = 8.dp).size(14.dp), tint = if (failed) cs.error else cs.tertiary)
                 Text(
                     gist(steps) ?: "Worked",
@@ -518,8 +523,12 @@ private fun activity(latest: Item?): String = when {
         }
         if (target.isBlank()) verb else "$verb $target"
     }
-    latest is TextItem && latest.reasoning -> "Thinking"
+    // Claude's thoughts open with a short heading: show it, like Claude Desktop, once there is one.
+    latest is TextItem && latest.reasoning -> latest.text.lineSequence().firstOrNull()?.trim()
+        ?.takeIf { it.startsWith("**") && it.endsWith("**") && it.length > 4 }?.trim('*')?.take(60) ?: "Thinking"
     latest is TextItem && latest.role != "user" -> "Writing"
+    // Between steps: a tool just finished and the next hasn't started.
+    latest is ToolItem -> "Working"
     else -> "Thinking"
 }
 
@@ -578,19 +587,21 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
                     ToolStatus.DONE -> Icon(painterResource(Lucide.drawable.lucide_ic_circle_check), "Done", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                     ToolStatus.FAILED -> Icon(painterResource(Lucide.drawable.lucide_ic_circle_alert), "Failed", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                 }
-                Text(call.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                // MCP tools are "mcp__server__tool": the tool's own name is enough. One line; details open below.
+                Text(call.name.substringAfterLast("__"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
                 Text(
-                    call.title ?: call.input,
+                    (call.title ?: call.input).lineSequence().firstOrNull().orEmpty(),
                     fontFamily = Mono,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = if (open) Int.MAX_VALUE else 1,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Collapse" else "Expand", Modifier.size(18.dp))
             }
             if (open) {
-                if (call.title != null && call.input.isNotBlank()) CodeBlock(call.input)
+                if (call.input.isNotBlank()) CodeBlock(call.input)
                 call.output?.takeIf { it.isNotBlank() }?.let { CodeBlock(it) }
             }
         }
@@ -721,7 +732,7 @@ private fun Composer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_sparkles), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
+                Icon(painterResource(Lucide.drawable.lucide_ic_cpu), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
                 Text(model ?: "Default model", style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)

@@ -106,7 +106,17 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
                 }
             }
-        fun restart(after: Long = 0) = scope.launch { delay(after); if (live && finishing == null) sr.startListening(intent()) }
+        // A failing speech service must not be retried in a tight loop: each try reconnects the mic and stalls the
+        // app. Reset it, wait longer each time, and give up after a few tries in a row with nothing heard.
+        var failures = 0
+        fun restart(after: Long = 0) = scope.launch {
+            delay(after)
+            if (live && finishing == null) { sr.cancel(); sr.startListening(intent()) }
+        }
+        fun retry() {
+            if (++failures > 4) { error = "The phone's speech service keeps failing. Try again in a moment."; return }
+            restart(500L shl failures)
+        }
         fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { error = null }
@@ -114,7 +124,7 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             override fun onRmsChanged(rmsdB: Float) { levels.removeAt(0); levels.add(((rmsdB + 2f) / 12f).coerceIn(0.06f, 1f)) }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) { best(partialResults).takeIf { it.isNotBlank() }?.let { partial = it } }
+            override fun onPartialResults(partialResults: Bundle?) { best(partialResults).takeIf { it.isNotBlank() }?.let { partial = it; failures = 0 } }
             override fun onResults(results: Bundle?) {
                 said = join(said, best(results).ifBlank { partial })
                 partial = ""
@@ -130,8 +140,8 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
             override fun onError(code: Int) {
                 when (code) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        if (finishing != null) deliver(join(said, partial)) else restart()
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> restart(300)
+                        if (finishing != null) deliver(join(said, partial)) else retry()
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> if (finishing != null) deliver(join(said, partial)) else retry()
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                         // No model for the regional accent on this phone: fall back to the phone's own language once.
                         if (language != Locale.getDefault().toLanguageTag()) { language = Locale.getDefault().toLanguageTag(); restart(200) }
