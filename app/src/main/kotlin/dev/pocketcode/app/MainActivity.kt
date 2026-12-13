@@ -54,6 +54,7 @@ class MainActivity : FragmentActivity() {
             val prefs by app.store.prefs.collectAsState(initial = Prefs())
             PocketTheme(prefs.theme, prefs.dynamicColor) {
                 CompositionLocalProvider(LocalAuth provides auth) { AppNav(pending) }
+                FollowMovedBridges()
             }
         }
     }

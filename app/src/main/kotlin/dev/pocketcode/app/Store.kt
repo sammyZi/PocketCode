@@ -65,6 +65,11 @@ class Store(private val context: Context) {
         }
     }
 
+    /** A paired bridge answered at a new address (the computer's IP changed): same entry, same token, new URL. */
+    suspend fun moved(id: String, url: String) {
+        context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).map { if (it.id == id) it.copy(url = url) else it }) }
+    }
+
     suspend fun remove(id: String) {
         context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).filterNot { it.id == id }) }
     }

@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,4 +69,21 @@ fun rememberNearbyBridges(enabled: Boolean): List<Nearby> {
         onDispose { runCatching { nsd.stopServiceDiscovery(listener) } }
     }
     return found.values.sortedBy { it.name }
+}
+
+/**
+ * While the app is open, watches the Wi-Fi for paired bridges: one announcing the same TLS key at another address (the
+ * computer got a new IP) is moved there, so its sessions reconnect without pairing again.
+ */
+@Composable
+fun FollowMovedBridges() {
+    val context = LocalContext.current
+    val app = context.applicationContext as PocketApp
+    val servers by app.store.servers.collectAsState(emptyList())
+    val nearby = rememberNearbyBridges(context.hasLocalNetwork() && servers.any { !it.direct && it.pin != null })
+    LaunchedEffect(nearby, servers) {
+        nearby.forEach { n ->
+            servers.firstOrNull { !it.direct && it.pin != null && it.pin == n.pin && it.url != n.url }?.let { app.store.moved(it.id, n.url) }
+        }
+    }
 }
