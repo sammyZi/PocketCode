@@ -1,6 +1,9 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    // The desktop window (the same Material 3 look as the phone app).
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
     application
 }
 
@@ -9,6 +12,17 @@ kotlin { jvmToolchain(17) }
 application {
     mainClass.set("dev.pocketcode.bridge.MainKt")
     applicationName = "pocketcode"
+}
+
+// Compose Multiplatform's runtime artifacts are empty redirects to AndroidX's with the same file names, which would
+// collide in the bridge's lib folder: use AndroidX's directly.
+configurations.all {
+    resolutionStrategy.dependencySubstitution {
+        listOf("runtime", "runtime-saveable").forEach { name ->
+            substitute(module("org.jetbrains.compose.runtime:$name")).using(module("androidx.compose.runtime:$name:1.13.0"))
+            substitute(module("org.jetbrains.compose.runtime:$name-desktop")).using(module("androidx.compose.runtime:$name-desktop:1.13.0"))
+        }
+    }
 }
 
 dependencies {
@@ -22,6 +36,9 @@ dependencies {
     implementation(libs.jmdns)
     implementation(libs.pty4j) // the bridge's own terminal when OpenCode isn't there
     implementation(libs.logback)
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(libs.lucide.cmp)
     testImplementation(libs.junit)
 }
 
@@ -44,11 +61,14 @@ val jpackage by tasks.registering(Exec::class) {
         out.get().asFile.deleteRecursively() // jpackage refuses to overwrite
         executable = jdk.get().file(if (windows) "bin/jpackage.exe" else "bin/jpackage").asFile.path
         args(
-            "--type", "app-image", "--name", "pocketcode", "--app-version", "0.1.0",
+            // macOS won't take a version starting with 0.
+            "--type", "app-image", "--name", "pocketcode", "--app-version", if (System.getProperty("os.name").startsWith("Mac")) "1.0.0" else "0.1.0",
             "--input", lib.get().asFile.path, "--main-jar", "bridge.jar", "--main-class", "dev.pocketcode.bridge.MainKt",
             "--dest", out.get().asFile.path,
-            // From jdeps (minus java.desktop: the QR file is SVG), plus EC crypto for TLS and XML for logback's config.
-            "--add-modules", "java.base,java.instrument,java.logging,java.management,java.naming,jdk.jfr,jdk.unsupported,jdk.crypto.ec,java.xml",
+            // From jdeps, plus EC crypto for TLS, XML for logback's config, the desktop window (java.desktop, prefs,
+            // accessibility) and java.net.http for downloading the tunnel.
+            "--add-modules", "java.base,java.instrument,java.logging,java.management,java.naming,jdk.jfr,jdk.unsupported,jdk.crypto.ec,java.xml," +
+                "java.desktop,java.prefs,jdk.accessibility,java.net.http,java.datatransfer",
             "--jlink-options", "--strip-debug --no-man-pages --no-header-files",
         )
         if (windows) args("--win-console", "--icon", icon)

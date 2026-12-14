@@ -85,4 +85,15 @@ object Style {
 }
 
 /** A line in the bridge's running log: `  14:02  ✓ Paired Pixel 8`. */
-fun event(message: String) = println("  ${Style.dim(java.time.LocalTime.now().withNano(0).toString().take(5))}  $message")
+fun event(message: String) {
+    val time = java.time.LocalTime.now().withNano(0).toString().take(5)
+    println("  ${Style.dim(time)}  $message")
+    EventLog.add("$time  " + message.replace(Regex("\u001B\\[[0-9;]*m"), ""))
+}
+
+/** The bridge's recent events, for the desktop window's Activity page. */
+object EventLog {
+    val lines = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    fun add(line: String) = lines.update { (it + line).takeLast(1_000) }
+    private inline fun <T> kotlinx.coroutines.flow.MutableStateFlow<T>.update(f: (T) -> T) { value = f(value) }
+}

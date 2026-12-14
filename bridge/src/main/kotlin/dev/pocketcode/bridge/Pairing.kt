@@ -33,6 +33,8 @@ class Pairing(private val file: File) {
     private var wrongCodes = 0
 
     val devices get() = state.devices
+    /** When the current QR and code were made: they work for 10 minutes. */
+    val issuedAt get() = pairTokenIssuedAt
 
     fun rotatePairToken() {
         pairToken = newToken()

@@ -25,6 +25,9 @@ class Hub(private val capacity: Int = 5_000) {
         _events.emit(e)
     }
 
+    /** This run's recent live events for one session (what's running, approvals waiting), for someone joining late. */
+    fun recent(sessionId: String): List<Event> = synchronized(ring) { ring.filter { it.sessionId == sessionId } }
+
     /** Random per bridge run: ids from another run mean nothing here. */
     val epoch: String = java.util.UUID.randomUUID().toString()
 

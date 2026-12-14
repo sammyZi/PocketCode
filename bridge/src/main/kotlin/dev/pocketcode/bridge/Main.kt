@@ -93,6 +93,8 @@ private val usage = """
       --devices           List paired devices and exit
       --revoke <name>     Remove a paired device and exit
       --link              Also print the pairing link and QR image path (for pasting)
+      --no-gui            Terminal only: no window (also the case over SSH or without a desktop)
+      --minimized         Start with the window hidden in the tray (used by Start at login)
     Env: OPENCODE_SERVER_PASSWORD / OPENCODE_SERVER_USERNAME if your OpenCode server uses Basic auth.
 """.trimIndent()
 
@@ -115,7 +117,9 @@ fun main(args: Array<String>) {
     // --agent works too: it's the obvious spelling for one app. Without either, ask (OpenCode isn't offered:
     // phones pair with OpenCode 2 directly; --agents opencode still runs it through the bridge).
     val picked = (opts["agents"] ?: opts["agent"])?.split(',')?.map { it.trim().lowercase() }
-    val agents = (picked ?: chooseApp()).toMutableList()
+    // A desktop gets the window; there's nothing to choose yet (Claude Code is the one app), so it isn't asked in the terminal.
+    val gui = canShowWindow(opts)
+    val agents = (picked ?: if (gui) listOf(ClaudeCode.AGENT) else chooseApp()).toMutableList()
     // One command: reuse an OpenCode that's already running, otherwise start a private one.
     var oc = OpenCode(
         opts["opencode"] ?: "http://127.0.0.1:4096",
@@ -172,7 +176,13 @@ fun main(args: Array<String>) {
     println("  " + Style.dim("The code works for 10 minutes. Ctrl+C to stop."))
     println()
 
-    Runtime.getRuntime().addShutdownHook(Thread { Terminals.closeAll() })
+    val shares = Shares(
+        hub,
+        history = { sid -> if (claude?.owns(sid) == true) claude.history(sid) else oc.history(sid) },
+        command = { cmd -> handle(oc, claude, rules, cmd) },
+        home,
+    )
+    Runtime.getRuntime().addShutdownHook(Thread { Terminals.closeAll(); shares.close() })
     embeddedServer(
         Netty,
         configure = {
@@ -398,7 +408,19 @@ fun main(args: Array<String>) {
                 }
             }
         }
-    }.start(wait = true)
+    }.start(wait = !gui)
+    if (gui) {
+        println("  " + Style.dim("The PocketCode window is open. Closing it keeps the bridge in the tray; Quit there to stop."))
+        runWindow(BridgeUi(
+            name, baseUrl, dir, pin, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, pairing,
+            link = { pairing.link(baseUrl, pin) },
+            sessions = {
+                val open = if ("opencode" in agents) oc.sessions(null) else emptyList()
+                open + (claude?.let { runCatching { it.sessions() }.getOrNull() }.orEmpty())
+            },
+            hub, shares, SettingsStore(File(home, "settings.json")), home, startHidden = "minimized" in opts,
+        ))
+    }
 }
 
 /** Asks which app to run; Claude Code when nobody's at the keyboard (or on Enter). */

@@ -1,0 +1,57 @@
+# Builds the desktop bridge (window, tray, bundled Java) for Windows, macOS and Linux on GitHub's own machines,
+# so no one needs all three computers. Each run keeps its builds as artifacts; a v* tag also attaches them to a release.
+name: Bridge
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-latest
+            name: macos-arm64
+          - os: ubuntu-latest
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test the bridge
+        run: ./gradlew :bridge:test --no-daemon
+        shell: bash
+      - name: Build the bridge with its own Java
+        run: ./gradlew :bridge:jpackage --no-daemon
+        shell: bash
+      - name: Pack it
+        shell: bash
+        run: |
+          cd bridge/build/jpackage
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "../pocketcode-${{ matrix.name }}.zip" pocketcode >/dev/null
+          else
+            # macOS gives pocketcode.app, Linux a pocketcode folder: keep whichever there is.
+            tar -czf "../pocketcode-${{ matrix.name }}.tar.gz" *
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketcode-${{ matrix.name }}
+          path: bridge/build/pocketcode-${{ matrix.name }}.*
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bridge/build/pocketcode-${{ matrix.name }}.*
