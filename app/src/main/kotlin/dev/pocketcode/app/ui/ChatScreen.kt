@@ -33,6 +33,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -369,7 +370,8 @@ fun ChatScreen(
                         LaunchedEffect(chat.busy) { if (!chat.busy) runCatching { limit = usageWarning(client.claudeQuota()) } }
                         val todoNow = chat.todos.firstOrNull { it.status == "in_progress" }
                         val todoLeft = chat.todos.any { it.status != "completed" && it.status != "cancelled" }
-                        if (running > 0 || limit != null || todoLeft) Row(Modifier.fillMaxWidth().padding(horizontal = Space.s).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                        // Wraps onto a second line rather than running off the screen.
+                        if (running > 0 || limit != null || todoLeft) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs), itemVerticalAlignment = Alignment.CenterVertically) {
                             // Claude's to-do list, like the CLI shows it as it works: how far along, and what's being done.
                             if (todoLeft) androidx.compose.material3.AssistChip(
                                 onClick = { sheet = "todos" },
@@ -1215,7 +1217,7 @@ private fun ContextSheet(
         }
     }
     onContext.let { on ->
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             androidx.compose.material3.AssistChip(onClick = { on("details") }, label = { Text("What's in context") })
             androidx.compose.material3.AssistChip(onClick = { on("compact") }, label = { Text("Compact") })
             androidx.compose.material3.AssistChip(onClick = { on("clear") }, label = { Text("Clear: new session") })
