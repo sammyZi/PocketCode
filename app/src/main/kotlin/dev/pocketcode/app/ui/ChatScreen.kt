@@ -496,7 +496,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Messages(
+internal fun Messages(
     chat: ChatState, loaded: Boolean, loadError: String?, onRetry: () -> Unit, modifier: Modifier, padding: PaddingValues,
     onDiff: () -> Unit, onOpenFile: (String) -> Unit, onHold: (TextItem) -> Unit,
 ) {

@@ -185,6 +185,16 @@ fun main(args: Array<String>) {
     println("  " + Style.dim("The code works for 10 minutes. Ctrl+C to stop."))
     println()
 
+    // Away from Wi-Fi: a Cloudflare tunnel to this bridge. Phones keep its address next to the Wi-Fi one.
+    val settings = SettingsStore(File(home, "settings.json"))
+    val remote = Tunnel(home)
+    fun remoteOn(on: Boolean) = scope.launch(Dispatchers.IO) {
+        if (!on) return@launch remote.stop()
+        runCatching { remote.start(baseUrl) }.onFailure { event(Style.bad("●") + " Away from Wi-Fi: ${it.message}") }
+    }
+    if (settings.state.value.remote) remoteOn(true)
+    Runtime.getRuntime().addShutdownHook(Thread { remote.stop() })
+
     val shares = Shares(
         hub,
         history = { sid -> if (claude?.owns(sid) == true) claude.history(sid) else oc.history(sid) },
@@ -219,7 +229,7 @@ fun main(args: Array<String>) {
                     call.json(PairResponse.serializer(), PairResponse(token, name))
                 }
             }
-            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, dir)) } }
+            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, dir, remote.url.value)) } }
             get("/sessions") {
                 authed(pairing) {
                     val d = call.request.queryParameters["directory"]
@@ -422,12 +432,12 @@ fun main(args: Array<String>) {
         println("  " + Style.dim("The PocketCode window is open. Closing it keeps the bridge in the tray; Quit there to stop."))
         runWindow(BridgeUi(
             name, baseUrl, dir, pin, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, pairing,
-            link = { pairing.link(baseUrl, pin) },
+            link = { pairing.link(baseUrl, pin, remote.url.value) },
             sessions = {
                 val open = if ("opencode" in agents) oc.sessions(null) else emptyList()
                 open + (claude?.let { runCatching { it.sessions() }.getOrNull() }.orEmpty())
             },
-            hub, shares, SettingsStore(File(home, "settings.json")), home, startHidden = "minimized" in opts,
+            hub, shares, settings, home, startHidden = "minimized" in opts, remote = remote, remoteOn = { remoteOn(it) },
         ))
     }
 }

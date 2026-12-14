@@ -338,8 +338,10 @@ fun Link.label(): String = when (this) {
 
 @Composable
 private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (Pending.Pair) -> Unit) {
+    val context = LocalContext.current
     var text by remember { mutableStateOf("") }
     val link = remember(text) { parsePairLink(text) }
+    val share = remember(text) { parseShareLink(text) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Paste pairing link") },
@@ -348,14 +350,24 @@ private fun PasteLinkDialog(onDismiss: () -> Unit, onLink: (Pending.Pair) -> Uni
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("Pairing link") },
-                isError = text.isNotBlank() && link == null,
-                supportingText = { Text("The bridge prints it under its QR code; OpenCode 2 prints one with opencode pair.") },
+                isError = text.isNotBlank() && link == null && share == null,
+                supportingText = { Text("A pairing link from the bridge or opencode pair, or a shared session's link.") },
             )
         },
-        confirmButton = { TextButton(enabled = link != null, onClick = { link?.let(onLink) }) { Text("Continue") } },
+        confirmButton = {
+            TextButton(enabled = link != null || share != null, onClick = {
+                link?.let(onLink) ?: share?.let { openShare(context, it); onDismiss() }
+            }) { Text("Continue") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** Opens through the app's own link, like the phone's camera does, so it lands on the shared-session screen. */
+private fun openShare(context: Context, link: String) = context.startActivity(
+    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("pocketcode://share?u=" + android.net.Uri.encode(link)))
+        .setPackage(context.packageName),
+)
 
 /**
  * Google's code scanner: Play services shows its own camera screen and hands back only the decoded text,
@@ -368,19 +380,13 @@ private fun scanQr(context: Context, onPair: (Pending.Pair) -> Unit) {
             val raw = code.rawValue.orEmpty().trim()
             when {
                 parsePairLink(raw) != null -> onPair(parsePairLink(raw)!!)
-                // A session someone shared from their computer's window: it's a web page, so open it in the browser.
-                shareLink.matches(raw) -> {
-                    Toast.makeText(context, "Opening the shared session", Toast.LENGTH_SHORT).show()
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(raw)))
-                }
+                // A session someone shared from their computer's window: open it here, in the app.
+                parseShareLink(raw) != null -> openShare(context, parseShareLink(raw)!!)
                 else -> Toast.makeText(context, "That QR code isn't a PocketCode pairing code or shared session.", Toast.LENGTH_LONG).show()
             }
         }
         .addOnFailureListener { Toast.makeText(context, "Couldn't open the scanner: ${it.message}", Toast.LENGTH_LONG).show() }
 }
-
-/** A share link from the bridge's Sharing page: https://<host>/s/<token>. */
-private val shareLink = Regex("""https://[A-Za-z0-9.-]+(:\d+)?/s/[A-Za-z0-9_-]{20,}""")
 
 /** Pairing always asks first: a link can come from anywhere, so the user sees which address they trust. */
 /**
@@ -403,7 +409,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
         if (busy || (needsCode && code.length != 6)) return
         busy = true; error = null
         scope.launch {
-            runCatching { if (p.direct) BridgeClient.pairDirect(p.urls, p.token) else BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL) }
+            runCatching { if (p.direct) BridgeClient.pairDirect(p.urls, p.token) else BridgeClient.pair(p.url, if (needsCode) code else p.token, p.pin, Build.MODEL, p.remote) }
                 .onSuccess {
                     context.app.store.add(it)
                     ConnectionService.start(context)

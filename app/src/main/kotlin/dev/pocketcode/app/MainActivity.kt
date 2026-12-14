@@ -32,8 +32,10 @@ import kotlinx.coroutines.launch
 sealed interface Pending {
     /** From the bridge QR: its https URL, a one-time token, and the pin of its TLS key. */
     /** [direct] = OpenCode 2.x itself, paired with `opencode pair`: [token] is its one-time code, [urls] its addresses. */
-    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null, val direct: Boolean = false, val urls: List<String> = listOf(url)) : Pending
+    data class Pair(val url: String, val token: String, val pin: String?, val name: String? = null, val direct: Boolean = false, val urls: List<String> = listOf(url), val remote: String? = null) : Pending
     data class Open(val serverId: String, val sessionId: String) : Pending
+    /** A session someone shared from their computer: https://<host>/s/<token>. */
+    data class Share(val url: String) : Pending
 }
 
 class MainActivity : FragmentActivity() {
@@ -101,6 +103,7 @@ class MainActivity : FragmentActivity() {
     private fun handle(intent: Intent?) {
         val data: Uri? = intent?.data
         parsePairLink(data?.toString())?.let { pending.value = it }
+        dev.pocketcode.app.ui.parseShareLink(data?.toString())?.let { pending.value = Pending.Share(it) }
         val server = intent?.getStringExtra(PocketApp.EXTRA_SERVER)
         val session = intent?.getStringExtra(PocketApp.EXTRA_SESSION)
         if (server != null && session != null) pending.value = Pending.Open(server, session)
@@ -146,5 +149,5 @@ fun parsePairLink(text: String?): Pending.Pair? {
     val uri = parsed.takeIf { it.scheme == "pocketcode" && it.host == "pair" } ?: return null
     val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("https://") } ?: return null
     val token = uri.getQueryParameter("t")?.takeIf { it.isNotBlank() } ?: return null
-    return Pending.Pair(url, token, uri.getQueryParameter("p")?.takeIf { it.isNotBlank() })
+    return Pending.Pair(url, token, uri.getQueryParameter("p")?.takeIf { it.isNotBlank() }, remote = uri.getQueryParameter("r")?.takeIf { it.startsWith("https://") })
 }

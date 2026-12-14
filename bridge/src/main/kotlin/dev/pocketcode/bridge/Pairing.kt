@@ -31,6 +31,8 @@ class Pairing(private val file: File) {
     @Volatile var code: String = newCode(); private set
     @Volatile private var pairTokenIssuedAt = System.currentTimeMillis()
     private var wrongCodes = 0
+    /** After five wrong codes, codes aren't accepted for a minute: with the computer on the internet, guessing stays hopeless. */
+    private var codesLockedUntil = 0L
 
     val devices get() = state.devices
     /** When the current QR and code were made: they work for 10 minutes. */
@@ -52,9 +54,10 @@ class Pairing(private val file: File) {
         val fresh = System.currentTimeMillis() - pairTokenIssuedAt < 10 * 60_000
         val qr = MessageDigest.isEqual(token.toByteArray(), pairToken.toByteArray())
         val digits = token.filter(Char::isDigit)
-        val byCode = digits.length == 6 && MessageDigest.isEqual(digits.toByteArray(), code.toByteArray())
-        if (!qr && digits.length == 6 && !byCode && ++wrongCodes >= 5) {
-            code = newCode(); wrongCodes = 0
+        val locked = System.currentTimeMillis() < codesLockedUntil
+        val byCode = !locked && digits.length == 6 && MessageDigest.isEqual(digits.toByteArray(), code.toByteArray())
+        if (!qr && !locked && digits.length == 6 && !byCode && ++wrongCodes >= 5) {
+            code = newCode(); wrongCodes = 0; codesLockedUntil = System.currentTimeMillis() + 60_000
             event(Style.bad("✗") + " Too many wrong codes. New code: " + Style.code(spaced(code)))
         }
         if (!fresh || !(qr || byCode)) return null
@@ -80,8 +83,8 @@ class Pairing(private val file: File) {
     }
 
     /** The QR payload: bridge URL, one-time token, and the pin of the bridge's TLS key. */
-    fun link(baseUrl: String, pin: String): String =
-        "pocketcode://pair?u=${URLEncoder.encode(baseUrl, Charsets.UTF_8)}&t=$pairToken&p=$pin"
+    fun link(baseUrl: String, pin: String, remote: String? = null): String =
+        "pocketcode://pair?u=${URLEncoder.encode(baseUrl, Charsets.UTF_8)}&t=$pairToken&p=$pin" + (remote?.let { "&r=" + URLEncoder.encode(it, Charsets.UTF_8) } ?: "")
 
     private fun save() {
         file.parentFile.mkdirs()

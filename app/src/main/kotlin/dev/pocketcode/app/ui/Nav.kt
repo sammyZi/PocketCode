@@ -93,6 +93,7 @@ import kotlin.reflect.KClass
 @Serializable data class DiffRoute(val serverId: String, val sessionId: String)
 @Serializable data class ApprovalsRoute(val serverId: String)
 @Serializable data class FilesRoute(val serverId: String, val sessionId: String?, val file: String? = null)
+@Serializable data class SharedRoute(val url: String)
 @Serializable data class BrowserRoute(val serverId: String, val sessionId: String?)
 @Serializable data class TerminalRoute(val serverId: String, val sessionId: String?)
 @Serializable data class ToolsRoute(val serverId: String)
@@ -154,6 +155,7 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
         when (val x = p) {
             is Pending.Open -> { nav.navigate(ChatRoute(x.serverId, x.sessionId)) { launchSingleTop = true }; pending.value = null }
             is Pending.Pair -> nav.navigate(BridgesTab) { launchSingleTop = true }
+            is Pending.Share -> { nav.navigate(SharedRoute(x.url)) { launchSingleTop = true }; pending.value = null }
             null -> Unit
         }
     }
@@ -206,6 +208,10 @@ private fun Main(pending: MutableStateFlow<Pending?>) {
                     composable<FilesRoute> {
                         val r = it.toRoute<FilesRoute>()
                         Screen() { FilesScreen(r.serverId, r.sessionId, r.file, onBack = nav::popBackStack) }
+                    }
+                    composable<SharedRoute> {
+                        val r = it.toRoute<SharedRoute>()
+                        Screen() { SharedScreen(r.url, onBack = nav::popBackStack) }
                     }
                     composable<BrowserRoute> {
                         val r = it.toRoute<BrowserRoute>()

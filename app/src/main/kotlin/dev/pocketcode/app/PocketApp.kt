@@ -47,12 +47,13 @@ class PocketApp : Application() {
             store.servers.collect { servers ->
                 clients.update { before ->
                     // Gone, or re-paired with a new address or token: drop the old connection.
-                    val changed = before.filter { (id, c) -> servers.firstOrNull { it.id == id }?.let { it != c.server } == true }
+                    // A new public address alone isn't a change: the client already switched to it.
+                    val changed = before.filter { (id, c) -> servers.firstOrNull { it.id == id }?.let { it.copy(remote = null) != c.server.copy(remote = null) } == true }
                     changed.values.forEach { it.stop() }
                     val old = before - changed.keys
                     old.filterKeys { id -> servers.none { it.id == id } }.values.forEach { it.stop(); cacheFor(it.server.id).delete(); java.io.File(filesDir, "cache/chats-${it.server.id}").deleteRecursively() }
                     servers.associate { s ->
-                        s.id to (old[s.id] ?: BridgeClient(s, scope, cacheFor(s.id)).also { c ->
+                        s.id to (old[s.id] ?: BridgeClient(s, scope, cacheFor(s.id), onRemote = { store.setRemote(s.id, it) }).also { c ->
                             c.start()
                             scope.launch { c.events.collect { notify(c, it) } }
                         })

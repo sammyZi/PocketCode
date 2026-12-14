@@ -113,13 +113,13 @@ class Shares(
         startServer()
         val s = Share(Pairing.newToken(), sessionId, title.ifBlank { "Untitled" }, control, System.currentTimeMillis() + minutes * 60_000L, pin?.takeIf { it.isNotBlank() }, maxViewers)
         _all.update { it + s }
-        if (publish) scope.launch(Dispatchers.IO) { runCatching { tunnel.start(port) }.onFailure { event(Style.bad("●") + " Sharing: couldn't open a public link: ${it.message}") } }
+        if (publish) scope.launch(Dispatchers.IO) { runCatching { tunnel.start("http://127.0.0.1:$port") }.onFailure { event(Style.bad("●") + " Sharing: couldn't open a public link: ${it.message}") } }
         event(Style.ok("●") + " Shared “${s.title}” " + (if (control) "(can control)" else "(watch only)") + " for $minutes min")
         return s
     }
 
     /** A tunnel that dropped gets a new address: the links change, so they're shown again in the window. */
-    fun reconnect() { tunnel.stop(); if (_all.value.isNotEmpty()) tunnel.start(port) }
+    fun reconnect() { tunnel.stop(); if (_all.value.isNotEmpty()) tunnel.start("http://127.0.0.1:$port") }
 
     fun extend(token: String, minutes: Int) = _all.update { l -> l.map { if (it.token == token) it.copy(expiresAt = maxOf(it.expiresAt, System.currentTimeMillis()) + minutes * 60_000L) else it } }
 
@@ -267,8 +267,9 @@ class Tunnel(private val home: File) {
     private val os = System.getProperty("os.name").lowercase()
     private val arm = System.getProperty("os.arch").lowercase().let { "aarch64" in it || "arm64" in it }
 
+    /** [origin] is the local server to publish; an https one is the bridge's own self-signed key, so it isn't checked. */
     @Synchronized
-    fun start(port: Int) {
+    fun start(origin: String) {
         if (process?.isAlive == true) return
         _state.value = State.STARTING
         try {
@@ -276,7 +277,7 @@ class Tunnel(private val home: File) {
             _message.value = "Opening a public link…"
             // An empty config, so a ~/.cloudflared/config.yml for a named tunnel can't take this one over.
             val empty = File(home, "cloudflared-empty.yml").apply { if (!exists()) writeText("") }
-            val p = ProcessBuilder(exe.path, "tunnel", "--no-autoupdate", "--config", empty.path, "--url", "http://127.0.0.1:$port")
+            val p = ProcessBuilder(listOf(exe.path, "tunnel", "--no-autoupdate", "--config", empty.path, "--url", origin) + if (origin.startsWith("https")) listOf("--no-tls-verify") else emptyList())
                 .redirectErrorStream(true).start()
             process = p
             val found = kotlinx.coroutines.CompletableDeferred<String>()

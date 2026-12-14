@@ -44,6 +44,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pocketcode" android:host="pair" />
+                <!-- A shared session's QR: pocketcode://share?u=<link>, opened in the app. -->
+                <data android:scheme="pocketcode" android:host="share" />
             </intent-filter>
         </activity>
 

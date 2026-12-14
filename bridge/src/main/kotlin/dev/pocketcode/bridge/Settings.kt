@@ -15,6 +15,8 @@ data class Settings(
     val closeToTray: Boolean = true,
     /** How long a new share link lasts unless you pick another length. */
     val shareMinutes: Int = 60,
+    /** Phones reach this computer through a Cloudflare tunnel too, away from its Wi-Fi. */
+    val remote: Boolean = false,
 )
 
 class SettingsStore(private val file: File) {

@@ -167,11 +167,17 @@ private data class SavedChat(
     val model: ModelRef? = null,
 )
 
-class BridgeClient(val server: Server, private val scope: CoroutineScope, private val cache: java.io.File? = null) {
+class BridgeClient(val server: Server, private val scope: CoroutineScope, private val cache: java.io.File? = null, private val onRemote: suspend (String) -> Unit = {}) {
     private val token = Vault.decrypt(server.tokenEnc)
     private val direct = server.direct
     // ponytail: one OkHttp client per pinned bridge, never closed; idle connections time out on their own.
-    private val http = httpFor(server.pin)
+    private val pinned = httpFor(server.pin)
+    /** The bridge's public address, for away from its Wi-Fi; it tells us when that changes. */
+    @Volatile private var remoteUrl = server.remote
+    /** Connected through [remoteUrl]: Cloudflare's certificate, checked the usual way, instead of the pinned key. */
+    @Volatile private var viaRemote = false
+    private val http get() = if (viaRemote) sharedHttp else pinned
+    private val base get() = remoteUrl?.takeIf { viaRemote } ?: server.url
 
     val link = MutableStateFlow<Link>(Link.Connecting)
     val sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
@@ -234,7 +240,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
                     events2 { link.value = Link.Online; backoff = 1_000L; refreshQuietly(); opened.toList().forEach { reloadQuietly(it) } }
                     throw IOException("OpenCode closed the event stream")
                 }
-                http.webSocket(urlString = server.url.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
+                http.webSocket(urlString = base.replaceFirst("http", "ws") + "/ws", request = { auth() }) {
                     socket = this
                     send(Command(CommandType.RESUME, data = toData(Resume(lastId, epoch))))
                     while (true) {
@@ -264,6 +270,8 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             }
             socket = null
             link.value = Link.Offline(reason)
+            // Can't reach it one way: try the other next (Wi-Fi address, public address).
+            if (!direct && remoteUrl != null) viaRemote = !viaRemote
             delay(backoff + Random.nextLong(backoff / 4)) // jitter so many phones don't stampede a restarted bridge
             backoff = (backoff * 2).coerceAtMost(15_000)
         }
@@ -272,7 +280,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     /** OpenCode 2.x: its server-sent events, translated. Heartbeat comments every few seconds feed the 30 s read timeout. */
     private suspend fun events2(online: suspend () -> Unit) {
         val live = OpenCode2.Live()
-        http.prepareGet(server.url + "/api/event") { auth() }.execute { res ->
+        http.prepareGet(base + "/api/event") { auth() }.execute { res ->
             if (!res.status.isSuccess()) throw IOException(res.bodyAsText().ifBlank { res.status.toString() }.take(300))
             val body = res.bodyAsChannel()
             // Online only once OpenCode itself speaks (it sends server.connected first): a relay or proxy can answer
@@ -308,6 +316,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             sessions.value = api("session?limit=200&parentID=null").data.jsonArray.map { OpenCode2.session(it.jsonObject) }.sortedByDescending { it.updatedAt }
         } else {
             info = get("/info")
+            info?.remote?.takeIf { it != remoteUrl && it.startsWith("https://") }?.let { remoteUrl = it; runCatching { onRemote(it) } }
             sessions.value = get<List<SessionInfo>>("/sessions").sortedByDescending { it.updatedAt }
         }
         saveCache()
@@ -367,7 +376,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     /** Round trip of a tiny authenticated request, in ms; null when the computer doesn't answer. */
     suspend fun ping(): Long? = runCatching {
         val t = System.nanoTime()
-        http.get(server.url + if (direct) "/api/info" else "/info") { auth(); timeout { requestTimeoutMillis = 5_000 } }.text()
+        http.get(base + if (direct) "/api/info" else "/info") { auth(); timeout { requestTimeoutMillis = 5_000 } }.text()
         (System.nanoTime() - t) / 1_000_000
     }.getOrNull()
 
@@ -491,7 +500,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
      * Returns the raw body; [api] parses it.
      */
     private suspend fun apiText(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null): String =
-        http.request(server.url + "/api/" + path) {
+        http.request(base + "/api/" + path) {
             this.method = method
             auth()
             if (directory != null) parameter("location[directory]", directory)
@@ -538,7 +547,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
      */
     suspend fun oc(path: String, method: HttpMethod = HttpMethod.Get, body: JsonElement? = null, directory: String? = null, waitMs: Long? = null): JsonElement {
         if (direct) return ocDirect(path, method, body, directory)
-        val t = http.request(server.url + "/oc/" + path.trimStart('/')) {
+        val t = http.request(base + "/oc/" + path.trimStart('/')) {
             this.method = method
             auth()
             if (waitMs != null) timeout { requestTimeoutMillis = waitMs; socketTimeoutMillis = waitMs }
@@ -552,7 +561,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     /** Opens an OpenCode terminal over the bridge (`/pty/{id}`), raw frames both ways. */
     suspend fun pty(id: String, directory: String?, block: suspend DefaultClientWebSocketSession.() -> Unit) =
-        http.webSocket(server.url.replaceFirst("http", "ws") + if (direct) "/api/pty/$id/connect" else "/pty/$id", request = {
+        http.webSocket(base.replaceFirst("http", "ws") + if (direct) "/api/pty/$id/connect" else "/pty/$id", request = {
             auth()
             if (directory != null) parameter(if (direct) "location[directory]" else "directory", directory)
         }, block = block)
@@ -638,7 +647,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     /** A page of one of the computer's own servers (localhost), fetched by the bridge: status, type, headers, body. */
     suspend fun preview(url: String, headers: Map<String, String>): Preview {
-        val r = http.get(server.url + "/preview") {
+        val r = http.get(base + "/preview") {
             auth(); parameter("url", url)
             headers.forEach { (k, v) -> header(k, v) }
         }
@@ -648,12 +657,12 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     /** The project's dev servers from its `.claude/launch.json`: name to address. */
     suspend fun previewServers(directory: String?): List<Pair<String, String>> =
-        ProtocolJson.parseToJsonElement(http.get(server.url + "/preview-servers") { auth(); directory?.let { parameter("directory", it) } }.text())
+        ProtocolJson.parseToJsonElement(http.get(base + "/preview-servers") { auth(); directory?.let { parameter("directory", it) } }.text())
             .jsonArray.map { it.jsonObject.str("name").orEmpty() to it.jsonObject.str("url").orEmpty() }
 
     /** Claude Code: stops a background task, leaving the turn running. */
     suspend fun stopTask(sessionId: String, task: String) {
-        http.post(server.url + "/sessions/$sessionId/tasks/${java.net.URLEncoder.encode(task, Charsets.UTF_8)}/stop") { auth() }.ok()
+        http.post(base + "/sessions/$sessionId/tasks/${java.net.URLEncoder.encode(task, Charsets.UTF_8)}/stop") { auth() }.ok()
     }
 
     /** Claude Code: the account's usage limits, as the bridge's adapter reports them. */
@@ -723,13 +732,13 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     suspend fun rename(id: String, title: String) {
         if (direct) { api("session/$id", HttpMethod.Patch, buildJsonObject { put("title", title) }); refreshQuietly(); return }
-        check(http.patch(server.url + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
+        check(http.patch(base + "/sessions/$id") { auth(); json(ProtocolJson.encodeToString(RenameSession(title))) }.ok())
         refreshQuietly()
     }
 
     suspend fun delete(id: String) {
         if (direct) { api("session/$id", HttpMethod.Delete); refreshQuietly(); return }
-        http.delete(server.url + "/sessions/$id") { auth() }.ok()
+        http.delete(base + "/sessions/$id") { auth() }.ok()
         refreshQuietly()
     }
 
@@ -738,7 +747,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     suspend fun rules(): List<AllowRule> = needsBridge() ?: get("/rules")
 
     suspend fun removeRule(rule: AllowRule) {
-        http.post(server.url + "/rules/remove") { auth(); json(ProtocolJson.encodeToString(AllowRule.serializer(), rule)) }.ok()
+        http.post(base + "/rules/remove") { auth(); json(ProtocolJson.encodeToString(AllowRule.serializer(), rule)) }.ok()
     }
 
     // ---- commands ----
@@ -782,10 +791,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     /** OpenCode's config files (project and global) as text: `[{path, global, text}]`. */
     suspend fun configFiles(directory: String?): List<JsonObject> = needsBridge() ?:
-        ProtocolJson.decodeFromString(http.get(server.url + "/config-files") { auth(); directory?.let { parameter("directory", it) } }.text())
+        ProtocolJson.decodeFromString(http.get(base + "/config-files") { auth(); directory?.let { parameter("directory", it) } }.text())
 
     suspend fun saveConfigFile(directory: String?, path: String, text: String) {
-        http.post(server.url + "/config-files") {
+        http.post(base + "/config-files") {
             auth(); directory?.let { parameter("directory", it) }
             json(buildJsonObject { put("path", path); put("global", false); put("text", text) }.toString())
         }.text()
@@ -794,7 +803,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     /** Opens a web page in the computer's browser, for sign-ins that must finish where OpenCode runs. */
     suspend fun openOnComputer(url: String) {
         needsBridge()
-        http.post(server.url + "/open") { auth(); json(buildJsonObject { put("url", url) }.toString()) }.text()
+        http.post(base + "/open") { auth(); json(buildJsonObject { put("url", url) }.toString()) }.text()
     }
 
     private fun HttpRequestBuilder.auth() = header(HttpHeaders.Authorization, if (direct) basic(token) else "Bearer $token")
@@ -803,10 +812,10 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     private fun needsBridge(): Nothing? = if (direct) throw IOException("This needs the PocketCode bridge.") else null
 
     private suspend inline fun <reified T> get(path: String): T =
-        ProtocolJson.decodeFromString(http.get(server.url + path) { auth() }.text())
+        ProtocolJson.decodeFromString(http.get(base + path) { auth() }.text())
 
     private suspend inline fun <reified T> post(path: String, body: String): T =
-        ProtocolJson.decodeFromString(http.post(server.url + path) { auth(); json(body) }.text())
+        ProtocolJson.decodeFromString(http.post(base + path) { auth(); json(body) }.text())
 
     companion object {
         /**
@@ -839,10 +848,16 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         }
 
         /** Exchanges a one-time pairing token (from the bridge's QR) for a stored device token. */
-        suspend fun pair(url: String, pairToken: String, pin: String?, deviceName: String): Server {
-            val res = httpFor(pin).post("${url.trimEnd('/')}/pair") { json(ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))) }
+        suspend fun pair(url: String, pairToken: String, pin: String?, deviceName: String, remote: String? = null): Server {
+            val body = ProtocolJson.encodeToString(PairRequest(pairToken, deviceName))
+            // Away from the computer's Wi-Fi, its public address answers instead (a code is used only once either way).
+            val res = try {
+                httpFor(pin).post("${url.trimEnd('/')}/pair") { json(body) }
+            } catch (e: IOException) {
+                sharedHttp.post("${(remote ?: throw e).trimEnd('/')}/pair") { json(body) }
+            }
             val pr = ProtocolJson.decodeFromString<PairResponse>(res.text())
-            return Server(UUID.randomUUID().toString(), pr.bridgeName, url.trimEnd('/'), Vault.encrypt(pr.deviceToken), pin)
+            return Server(UUID.randomUUID().toString(), pr.bridgeName, url.trimEnd('/'), Vault.encrypt(pr.deviceToken), pin, remote = remote)
         }
     }
 }

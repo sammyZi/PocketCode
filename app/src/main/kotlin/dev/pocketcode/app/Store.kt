@@ -26,7 +26,8 @@ import javax.crypto.spec.GCMParameterSpec
  * A paired computer. [direct] = OpenCode 2.x itself (paired with `opencode pair`, token used as its server password);
  * otherwise a PocketCode bridge (bearer device token, TLS pinned by [pin]).
  */
-data class Server(val id: String, val name: String, val url: String, val tokenEnc: String, val pin: String? = null, val direct: Boolean = false)
+/** [remote]: the bridge's public address (a Cloudflare tunnel) for when [url], on its Wi-Fi, can't be reached. */
+data class Server(val id: String, val name: String, val url: String, val tokenEnc: String, val pin: String? = null, val direct: Boolean = false, val remote: String? = null)
 
 private val Context.dataStore by preferencesDataStore("pocketcode")
 private val SERVERS = stringPreferencesKey("servers")
@@ -68,6 +69,11 @@ class Store(private val context: Context) {
     /** A paired bridge answered at a new address (the computer's IP changed): same entry, same token, new URL. */
     suspend fun moved(id: String, url: String) {
         context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).map { if (it.id == id) it.copy(url = url) else it }) }
+    }
+
+    /** The bridge opened a new public address: kept for next time this phone is away from its Wi-Fi. */
+    suspend fun setRemote(id: String, remote: String) {
+        context.dataStore.edit { p -> p[SERVERS] = encode(decode(p[SERVERS]).map { if (it.id == id) it.copy(remote = remote) else it }) }
     }
 
     suspend fun remove(id: String) {

@@ -161,7 +161,8 @@ data class SessionInfo(val id: String, val title: String, val directory: String,
 
 @Serializable data class PairResponse(val deviceToken: String, val bridgeName: String)
 
-@Serializable data class BridgeInfo(val name: String, val version: String, val agents: List<String>, val defaultDirectory: String)
+/** [remote]: the computer's public address (a Cloudflare tunnel) while "away from Wi-Fi" is on; it changes each time it opens. */
+@Serializable data class BridgeInfo(val name: String, val version: String, val agents: List<String>, val defaultDirectory: String, val remote: String? = null)
 
 inline fun <reified T> Event.payload(): T = ProtocolJson.decodeFromJsonElement(data)
 

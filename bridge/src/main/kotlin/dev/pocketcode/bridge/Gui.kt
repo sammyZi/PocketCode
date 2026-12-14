@@ -132,6 +132,9 @@ class BridgeUi(
     val settings: SettingsStore,
     val home: File,
     val startHidden: Boolean,
+    /** The Cloudflare tunnel to this bridge, for phones away from its Wi-Fi; [remoteOn] opens or closes it. */
+    val remote: Tunnel = Tunnel(home),
+    val remoteOn: (Boolean) -> Unit = {},
 )
 
 /** True when a window can be shown: a desktop session, not SSH or a server, and not turned off with --no-gui. */
@@ -188,7 +191,7 @@ internal fun Shell(ui: BridgeUi, start: Page = Page.Pair) {
     }
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(216.dp).fillMaxHeight().background(cs.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 16.dp)) {
+        Column(Modifier.width(232.dp).fillMaxHeight().background(cs.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 16.dp)) {
             Row(Modifier.padding(start = 8.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Mark(20.dp)
                 Text("PocketCode", style = MaterialTheme.typography.titleSmall)
@@ -238,6 +241,33 @@ private fun PageFrame(title: String, subtitle: String, actions: @Composable RowS
     }
 }
 
+/** The switch for phones away from this computer's Wi-Fi: a Cloudflare tunnel, whose address goes into the QR. */
+@Composable
+private fun AwayFromWifi(ui: BridgeUi) {
+    val settings by ui.settings.state.collectAsState()
+    val state by ui.remote.state.collectAsState()
+    val url by ui.remote.url.collectAsState()
+    val message by ui.remote.message.collectAsState()
+    Section("Away from Wi-Fi") {
+        ListRow(
+            "Reach this computer over the internet",
+            when {
+                !settings.remote -> "Phones connect only on this Wi-Fi (or Tailscale)."
+                state == Tunnel.State.ON -> "On. Phones paired from the code above work anywhere."
+                state == Tunnel.State.FAILED -> message ?: "Couldn't open the public address."
+                else -> message ?: "Opening a public address…"
+            },
+        ) {
+            Toggle(settings.remote, true) { on -> ui.settings.update { it.copy(remote = on) }; ui.remoteOn(on) }
+        }
+        if (settings.remote && url != null) {
+            Sep(); Field("Public address", url!!, mono = true) { Dot(Green) }
+        }
+    }
+    if (settings.remote) Note(Lucide.Lock, "Traffic goes through Cloudflare, which can see it, as with share links. Only paired phones get in. " +
+        "The address changes when PocketCode restarts; paired phones pick up the new one next time they're on this Wi-Fi.")
+}
+
 @Composable
 private fun PairPage(ui: BridgeUi) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -263,6 +293,7 @@ private fun PairPage(ui: BridgeUi) {
                 Btn("New code", Lucide.RefreshCw, Kind.Secondary) { ui.pairing.rotatePairToken(); now = System.currentTimeMillis() }
             }
         }
+        AwayFromWifi(ui)
         Section("This computer") {
             Field("Name", ui.name)
             Sep(); Field("Address", ui.baseUrl, mono = true) { IconBtn(Lucide.Copy, "Copy address") { clipboard.setText(AnnotatedString(ui.baseUrl)) } }
@@ -390,7 +421,14 @@ private fun SharingPage(ui: BridgeUi, onPick: () -> Unit) {
                 }
                 if (link != null && qrOpen[s.token] == true) {
                     Sep()
-                    Box(Modifier.padding(16.dp).size(148.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(10.dp)) { Qr(link, Modifier.fillMaxSize()) }
+                    // Opens the PocketCode app from the phone's camera; the app's own scanner takes it too.
+                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(148.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(10.dp)) {
+                            Qr("pocketcode://share?u=" + java.net.URLEncoder.encode(link, Charsets.UTF_8), Modifier.fillMaxSize())
+                        }
+                        Text("Scan with a phone's camera to open it in the PocketCode app. Or send the link: in the app, paste it under Computers › Add.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
                 }
                 Sep()
                 if (s.viewers.isEmpty()) Text("No one is watching yet", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(16.dp))
@@ -424,7 +462,7 @@ private fun ActivityPage(ui: BridgeUi) {
             if (lines.isEmpty()) Empty("Nothing yet", "Pairings, viewers and errors appear here.")
             else SelectionContainer {
                 LazyColumn(state = listState, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 20.sp, color = cs.onSurface) }
+                    items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 22.sp, color = cs.onSurface) }
                 }
             }
         }
@@ -518,7 +556,7 @@ private fun Btn(text: String, icon: ImageVector? = null, kind: Kind = Kind.Secon
         Kind.Ghost -> (if (hovered) cs.surfaceContainer else Color.Transparent) to (if (danger) cs.error else cs.onSurface)
     }
     Row(
-        Modifier.height(32.dp).clip(shape).background(bg)
+        Modifier.height(36.dp).clip(shape).background(bg)
             .then(if (kind == Kind.Secondary) Modifier.border(1.dp, cs.outlineVariant, shape) else Modifier)
             .hoverable(hover).clickable(enabled = enabled, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 12.dp),
@@ -548,7 +586,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, badge: 
     val hovered by hover.collectIsHoveredAsState()
     val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(6.dp))
+        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
             .background(if (selected) cs.surfaceContainerHigh else if (hovered) cs.surfaceContainer else Color.Transparent)
             .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -589,10 +627,10 @@ private fun ListRow(title: String, subtitle: String?, leading: (@Composable () -
 /** A label and its value, for facts about this computer. */
 @Composable
 private fun Field(label: String, value: String, mono: Boolean = false, note: String? = null, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(160.dp))
         SelectionContainer(Modifier.weight(1f)) {
-            Text(value, style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp) else MaterialTheme.typography.bodyMedium,
+            Text(value, style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp) else MaterialTheme.typography.bodyMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
@@ -612,7 +650,7 @@ private fun FormRow(label: String, help: String?, control: @Composable () -> Uni
 @Composable
 private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.height(32.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(Modifier.height(36.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEach { (value, label) ->
             val on = value == selected
             Box(
@@ -631,7 +669,7 @@ private fun Input(value: String, onChange: (String) -> Unit, placeholder: String
     BasicTextField(
         value, onChange, singleLine = true, cursorBrush = SolidColor(cs.onSurface),
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
-        modifier = modifier.height(32.dp),
+        modifier = modifier.height(36.dp),
         decorationBox = { field ->
             Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(6.dp)).background(cs.background).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -758,9 +796,9 @@ internal val LightColors: ColorScheme = lightColorScheme(
 private val Type = Typography().let { t ->
     fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) = TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
     t.copy(
-        titleLarge = s(20, FontWeight.SemiBold, 28), titleMedium = s(15, FontWeight.SemiBold), titleSmall = s(14, FontWeight.Medium),
-        bodyLarge = s(14), bodyMedium = s(13, line = 20), bodySmall = s(12, line = 18),
-        labelLarge = s(13, FontWeight.Medium), labelMedium = s(12, FontWeight.Medium), labelSmall = s(11, FontWeight.Medium, 16),
+        titleLarge = s(24, FontWeight.SemiBold, 32), titleMedium = s(18, FontWeight.SemiBold), titleSmall = s(16, FontWeight.Medium),
+        bodyLarge = s(16), bodyMedium = s(15, line = 22), bodySmall = s(14, line = 20),
+        labelLarge = s(15, FontWeight.Medium), labelMedium = s(14, FontWeight.Medium), labelSmall = s(13, FontWeight.Medium, 18),
     )
 }
 
