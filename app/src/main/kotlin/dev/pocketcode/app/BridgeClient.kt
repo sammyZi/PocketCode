@@ -289,7 +289,8 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             socket = null
             link.value = Link.Offline(reason)
             delay(backoff + Random.nextLong(backoff / 4)) // jitter so many phones don't stampede a restarted bridge
-            backoff = (backoff * 2).coerceAtMost(15_000)
+            // A restarted bridge is back within seconds: waiting up to 15 s between tries made it look gone for a minute.
+            backoff = (backoff * 2).coerceAtMost(4_000)
         }
     }
 
