@@ -66,6 +66,8 @@ class ClaudeCode(
     private val name: String = "Claude Code",
     /** ACP auth methods to try after initialize, in order (only those the agent offers). */
     private val auth: List<String> = emptyList(),
+    /** Folders to list sessions of one by one, for an agent whose session/list covers one folder at a time. */
+    private val listFolders: () -> List<String> = { emptyList() },
     private val emit: suspend (Draft) -> Unit,
 ) {
     private val claude = agent == AGENT
@@ -105,7 +107,8 @@ class ClaudeCode(
     suspend fun sessions(): List<SessionInfo> {
         // ponytail: first page only (the adapter returned all 197 here in one); follow nextCursor if that changes.
         val r = runCatching { request("session/list", JsonObject(emptyMap())) }.getOrElse { e -> if (claude) throw e else return made.values.toList() }
-        return r["sessions"]?.jsonArray.orEmpty().map { it.jsonObject }.map { s ->
+        val more = listFolders().flatMap { f -> runCatching { request("session/list", buildJsonObject { put("cwd", f) })["sessions"]?.jsonArray.orEmpty() }.getOrDefault(JsonArray(emptyList())) }
+        return (r["sessions"]?.jsonArray.orEmpty() + more).map { it.jsonObject }.distinctBy { it.str("sessionId") }.map { s ->
             val id = s.str("sessionId").orEmpty()
             folders[id] = s.str("cwd").orEmpty()
             SessionInfo(id, s.str("title") ?: name, s.str("cwd").orEmpty(), s.str("updatedAt")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0, agent)
@@ -556,6 +559,7 @@ class ClaudeCode(
             method == "session/request_permission" && id != null -> m.obj("params")?.let { permission(id, it) }
             method == "elicitation/create" && id != null -> m.obj("params")?.let { form(id, it) }
             id != null -> write(writer(), buildJsonObject {
+                event(Style.dim("●") + " $name asked for $method, which PocketCode doesn't answer yet")
                 put("jsonrpc", "2.0"); put("id", id)
                 putJsonObject("error") { put("code", -32601); put("message", "$method is not offered by PocketCode") }
             })
@@ -936,14 +940,29 @@ class ClaudeCode(
          * (xai.api_key) when that's set.
          */
         fun grok(log: File, emit: suspend (Draft) -> Unit) = ClaudeCode(
-            (if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c") else emptyList()) + listOf("grok", "agent", "stdio"),
+            listOf(grokExe()?.path ?: "grok", "agent", "stdio").let { if (grokExe() == null && System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c") + it else it },
             log, claudeHome = null, agent = GROK, name = "Grok Build",
+            // Signed in with `grok login` (Cursor or xAI): cached_token. XAI_API_KEY, when set, first.
             auth = if (System.getenv("XAI_API_KEY").isNullOrBlank()) listOf("cached_token") else listOf("xai.api_key", "cached_token"),
+            listFolders = ::grokFolders,
             emit = emit,
         )
 
-        /** Whether Grok Build's CLI is on PATH. */
-        fun grokInstalled(): Boolean = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d -> listOf("grok", "grok.exe", "grok.cmd").any { File(d, it).isFile } }
+        private val grokHome get() = File(System.getenv("GROK_HOME") ?: File(System.getProperty("user.home"), ".grok").path)
+
+        /** Grok's own install (~/.grok/bin), found even when this process started before the installer changed PATH. */
+        private fun grokExe(): File? = listOf("grok.exe", "grok").map { File(grokHome, "bin/$it") }.firstOrNull { it.isFile }
+
+        /**
+         * The folders Grok has sessions in: ~/.grok/sessions/<URL-encoded folder>/, or a `.cwd` file inside when the
+         * name was too long (Grok's docs, Session Management → Storage Layout).
+         */
+        internal fun grokFolders(home: File = grokHome): List<String> = File(home, "sessions").listFiles()?.filter { it.isDirectory }?.map { d ->
+            File(d, ".cwd").takeIf { it.isFile }?.readText()?.trim() ?: java.net.URLDecoder.decode(d.name, Charsets.UTF_8)
+        }.orEmpty()
+
+        /** Whether Grok Build's CLI is here: in its own folder or on PATH. */
+        fun grokInstalled(): Boolean = grokExe() != null || System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d -> listOf("grok", "grok.exe", "grok.cmd").any { File(d, it).isFile } }
 
         /** The first of [wanted] the agent offers (any of them when it lists none); null when there's nothing to try. */
         internal fun authMethod(offered: List<String>?, wanted: List<String>): String? =
@@ -958,7 +977,7 @@ class ClaudeCode(
 private fun JsonArray?.orEmpty(): JsonArray = this ?: JsonArray(emptyList())
 
 /** An app id from BridgeInfo.agents as people know it. */
-fun appName(id: String?) = when (id) { ClaudeCode.AGENT -> "Claude Code"; ClaudeCode.GROK -> "Grok Build"; else -> "OpenCode" }
+fun appName(id: String?) = when (id) { ClaudeCode.AGENT -> "Claude Code"; ClaudeCode.GROK -> "Grok Build"; Cursor.AGENT -> "Cursor"; else -> "OpenCode" }
 
 /**
  * Claude Code processes outside this bridge with a session open: Claude Desktop runs one per open session

@@ -155,6 +155,9 @@ fun main(args: Array<String>) {
     val acps = listOfNotNull(claude, grok)
     fun acp(sid: String) = acps.firstOrNull { it.owns(sid) }
     val apps = agents.filter { it == "opencode" || acps.any { a -> a.agent == it } }
+    /** The Cursor app's chats, shown read-only (not an app phones can start sessions in, so not in [apps]). */
+    val cursor = if (Cursor.installed()) Cursor() else null
+    fun cursorSessions() = cursor?.let { c -> runCatching { c.sessions() }.onFailure { e -> event(Style.bad("●") + " Cursor: ${e.message}") }.getOrNull() }.orEmpty()
     if ("opencode" in agents) scope.launch {
         oc.stream { d ->
             audit.observe(d)
@@ -184,6 +187,7 @@ fun main(args: Array<String>) {
     if ("opencode" in agents) row("OpenCode", ocVersion?.let { Style.ok("● ") + it } ?: Style.bad("● unknown"))
     if (claude != null) row("Claude", Style.ok("● ") + "Claude Code" + Style.dim("  via npx @agentclientprotocol/claude-agent-acp"))
     if (grok != null) row("Grok", Style.ok("● ") + "Grok Build" + Style.dim("  via grok agent stdio"))
+    if (cursor != null) row("Cursor", Style.ok("● ") + "Cursor" + Style.dim("  its chats, read-only"))
     row("Key", pin.take(8) + Style.dim("  the app shows this too; they must match"))
     if (host == "0.0.0.0") println("\n  " + Style.bad("Listening on every interface.") + " Prefer Tailscale or a LAN address (--host).")
     if ("link" in opts) println("\n  $link\n  ${png.path}")
@@ -203,8 +207,8 @@ fun main(args: Array<String>) {
 
     val shares = Shares(
         hub,
-        history = { sid -> acp(sid)?.history(sid) ?: oc.history(sid) },
-        command = { cmd -> handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) },
+        history = { sid -> acp(sid)?.history(sid) ?: cursor?.takeIf { it.owns(sid) }?.history(sid) ?: oc.history(sid) },
+        command = { cmd -> if (cursor?.owns(cmd.sessionId.orEmpty()) == true) error(Cursor.READ_ONLY); handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) },
         home,
     )
     Runtime.getRuntime().addShutdownHook(Thread { Terminals.closeAll(); shares.close() })
@@ -243,7 +247,8 @@ fun main(args: Array<String>) {
                     // Each ACP agent's list fails alone if it can't start, so the others' still show.
                     val cc = acps.flatMap { a -> runCatching { a.sessions() }.onFailure { e -> event(Style.bad("●") + " ${appName(a.agent)}: ${e.message}") }.getOrNull().orEmpty() }
                         .filter { d == null || it.directory.equals(d, ignoreCase = true) }
-                    call.jsonList((open + cc).sortedByDescending { it.updatedAt })
+                    val cur = cursorSessions().filter { d == null || it.directory.equals(d, ignoreCase = true) }
+                    call.jsonList((open + cc + cur).sortedByDescending { it.updatedAt })
                 }
             }
             post("/sessions") {
@@ -260,6 +265,7 @@ fun main(args: Array<String>) {
                     val req = call.body(RenameSession.serializer())
                     val id = call.parameters["id"]!!
                     val a = acp(id)
+                    if (cursor?.owns(id) == true) error(Cursor.READ_ONLY)
                     if (a != null) { a.rename(id, req.title); call.respondText("{}", ContentType.Application.Json) }
                     else call.json(dev.pocketcode.protocol.SessionInfo.serializer(), oc.rename(id, req.title))
                 }
@@ -267,6 +273,7 @@ fun main(args: Array<String>) {
             delete("/sessions/{id}") {
                 authed(pairing) {
                     val id = call.parameters["id"]!!
+                    if (cursor?.owns(id) == true) error(Cursor.READ_ONLY)
                     acp(id)?.delete(id) ?: oc.delete(id)
                     call.respondText("{}", ContentType.Application.Json)
                 }
@@ -274,7 +281,7 @@ fun main(args: Array<String>) {
             get("/sessions/{id}/history") {
                 authed(pairing) {
                     val id = call.parameters["id"]!!
-                    call.jsonList((acp(id)?.history(id) ?: oc.history(id)).map { draftEvent(it) })
+                    call.jsonList((acp(id)?.history(id) ?: cursor?.takeIf { it.owns(id) }?.history(id) ?: oc.history(id)).map { draftEvent(it) })
                 }
             }
             // ACP agents: fork a session (whole, or before one of its user messages). Claude Code: the account's usage limits.
@@ -426,7 +433,7 @@ fun main(args: Array<String>) {
                 try {
                     for (frame in incoming) {
                         val cmd = (frame as? Frame.Text)?.readText()?.let { runCatching { ProtocolJson.decodeFromString(Command.serializer(), it) }.getOrNull() } ?: continue
-                        runCatching { handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) }.onFailure {
+                        runCatching { if (cursor?.owns(cmd.sessionId.orEmpty()) == true) error(Cursor.READ_ONLY); handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) }.onFailure {
                             push(Event(0, cmd.sessionId, type = EventType.ERROR, ts = now(), data = toData(ErrorData("command_failed", it.message ?: "Command failed", true))))
                         }
                     }
@@ -443,7 +450,7 @@ fun main(args: Array<String>) {
             link = { pairing.link(baseUrl, pin, remote.url.value) },
             sessions = {
                 val open = if ("opencode" in agents) oc.sessions(null) else emptyList()
-                open + acps.flatMap { a -> runCatching { a.sessions() }.getOrNull().orEmpty() }
+                open + acps.flatMap { a -> runCatching { a.sessions() }.getOrNull().orEmpty() } + cursorSessions()
             },
             hub, shares, settings, home, startHidden = "minimized" in opts, remote = remote, remoteOn = { remoteOn(it) },
         ))

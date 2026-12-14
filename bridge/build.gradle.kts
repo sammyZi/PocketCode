@@ -35,6 +35,7 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.jmdns)
     implementation(libs.pty4j) // the bridge's own terminal when OpenCode isn't there
+    implementation(libs.sqlite.jdbc) // reading the Cursor app's chats
     implementation(libs.logback)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
@@ -71,9 +72,9 @@ val jpackage by tasks.registering(Exec::class) {
             "--input", lib.get().asFile.path, "--main-jar", "bridge.jar", "--main-class", "dev.pocketcode.bridge.MainKt",
             "--dest", out.get().asFile.path,
             // From jdeps, plus EC crypto for TLS, XML for logback's config, the desktop window (java.desktop, prefs,
-            // accessibility) and java.net.http for downloading the tunnel.
+            // accessibility), java.net.http for downloading the tunnel and java.sql for reading the Cursor app's chats.
             "--add-modules", "java.base,java.instrument,java.logging,java.management,java.naming,jdk.jfr,jdk.unsupported,jdk.crypto.ec,java.xml," +
-                "java.desktop,java.prefs,jdk.accessibility,java.net.http,java.datatransfer",
+                "java.desktop,java.prefs,jdk.accessibility,java.net.http,java.datatransfer,java.sql",
             "--jlink-options", "--strip-debug --no-man-pages --no-header-files",
         )
         // Windows hides a console app's output in a GUI app: terminal use gets its own launcher with a console.

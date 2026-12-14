@@ -40,6 +40,15 @@ class GrokTest {
     }
 
     @Test
+    fun findsGrokSessionFolders() {
+        val home = kotlin.io.path.createTempDirectory().toFile()
+        File(home, "sessions/D%3A%5Cprojects%5Capp/0190").mkdirs()
+        File(home, "sessions/long-slug-ab12").mkdirs()
+        File(home, "sessions/long-slug-ab12/.cwd").writeText("D:\\a\\very\\long\\folder\n")
+        assertEquals(setOf("D:\\projects\\app", "D:\\a\\very\\long\\folder"), ClaudeCode.grokFolders(home).toSet())
+    }
+
+    @Test
     fun picksAnOfferedAuthMethod() {
         assertEquals("cached_token", ClaudeCode.authMethod(listOf("cached_token"), listOf("xai.api_key", "cached_token")))
         assertEquals("xai.api_key", ClaudeCode.authMethod(null, listOf("xai.api_key")))
