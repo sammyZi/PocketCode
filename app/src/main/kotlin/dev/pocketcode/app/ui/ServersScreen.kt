@@ -365,11 +365,22 @@ private fun scanQr(context: Context, onPair: (Pending.Pair) -> Unit) {
     val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
     GmsBarcodeScanning.getClient(context, options).startScan()
         .addOnSuccessListener { code ->
-            parsePairLink(code.rawValue)?.let(onPair)
-                ?: Toast.makeText(context, "That QR code isn't a PocketCode pairing code.", Toast.LENGTH_LONG).show()
+            val raw = code.rawValue.orEmpty().trim()
+            when {
+                parsePairLink(raw) != null -> onPair(parsePairLink(raw)!!)
+                // A session someone shared from their computer's window: it's a web page, so open it in the browser.
+                shareLink.matches(raw) -> {
+                    Toast.makeText(context, "Opening the shared session", Toast.LENGTH_SHORT).show()
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(raw)))
+                }
+                else -> Toast.makeText(context, "That QR code isn't a PocketCode pairing code or shared session.", Toast.LENGTH_LONG).show()
+            }
         }
         .addOnFailureListener { Toast.makeText(context, "Couldn't open the scanner: ${it.message}", Toast.LENGTH_LONG).show() }
 }
+
+/** A share link from the bridge's Sharing page: https://<host>/s/<token>. */
+private val shareLink = Regex("""https://[A-Za-z0-9.-]+(:\d+)?/s/[A-Za-z0-9_-]{20,}""")
 
 /** Pairing always asks first: a link can come from anywhere, so the user sees which address they trust. */
 /**
