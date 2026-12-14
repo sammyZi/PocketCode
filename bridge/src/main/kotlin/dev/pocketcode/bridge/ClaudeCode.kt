@@ -222,7 +222,7 @@ class ClaudeCode(
         return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), AGENT)
     }
 
-    suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
+    suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>, queued: String? = null) {
         load(id)
         check(id !in readOnly) { "This session's folder (${folders[id]}) no longer exists, so it can be read but not continued. Start a new session to carry on." }
         // A turn is running: steer it (Claude reads the message at its next step), as typing mid-turn in Claude Code does.
@@ -240,6 +240,21 @@ class ClaudeCode(
                 return
             }
         }
+        // Claude Code on the computer (Desktop, the CLI) is mid-turn in this session: a second turn from here would run
+        // beside it, in another process, unseen there. Hold the message until that turn ends, then send it.
+        if (queued == null && id !in running && id in elsewhere) {
+            val turn = "you-${System.nanoTime()}"
+            publish(id, Draft(id, EventType.ERROR, toData(ErrorData("queued", "Claude Code on this computer is working in this session. Your message is waiting and goes in when it finishes."))))
+            publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", text))), turn)
+            scope.launch {
+                val until = System.currentTimeMillis() + 30 * 60_000
+                // ponytail: polls; the follower updates `elsewhere` as the computer writes, and a quiet file ends the wait.
+                while (id in elsewhere && file(id)?.let(::midTurn) != false && System.currentTimeMillis() < until) kotlinx.coroutines.delay(1_500)
+                runCatching { prompt(id, text, ref, files, queued = turn) }
+                    .onFailure { publish(id, Draft(id, EventType.ERROR, toData(ErrorData("failed", it.message ?: "Couldn't send the waiting message")))) }
+            }
+            return
+        }
         // Claude Desktop (or the CLI) wrote to this session since the adapter loaded it: reload, so the reply builds on that.
         val f = file(id)
         if (id in live && f != null && f.length() > (synced[id] ?: 0)) {
@@ -251,7 +266,7 @@ class ClaudeCode(
             request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", "model"); put("value", ref.modelId) })
         }
         running += id
-        val turn = "you-${System.nanoTime()}"
+        val turn = queued ?: "you-${System.nanoTime()}"
         val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: Claude Code takes images only)" }
         publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", shown))), turn)
         files.filter { it.mime.startsWith("image/") }.forEachIndexed { i, img ->

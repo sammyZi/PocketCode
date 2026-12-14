@@ -89,6 +89,9 @@ import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.QrCode
@@ -345,29 +348,52 @@ private fun SessionsPage(ui: BridgeUi, busy: Map<String, Boolean>, onShare: (Ses
         IconBtn(Lucide.RefreshCw, "Refresh") { reload++ }
     }) {
         error?.let { Note(Lucide.TriangleAlert, "Couldn't list sessions: $it") }
-        val shown = list.orEmpty().filter { query.isBlank() || it.title.contains(query, true) || it.directory.contains(query, true) }.take(80)
-        Section(null) {
-            when {
-                list == null && error == null -> Empty("Loading sessions…", "")
-                shown.isEmpty() -> Empty(if (query.isBlank()) "No sessions yet" else "No results for “$query”", if (query.isBlank()) "Start one from the phone app." else "")
-            }
-            shown.forEachIndexed { i, s ->
-                if (i > 0) Sep()
-                val working = busy[s.id] == true
-                ListRow(
-                    s.title.ifBlank { "Untitled" },
-                    listOf(File(s.directory).name, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString("  ·  "),
-                    leading = {
-                        // The project's colour, the same one the phone gives it; green while it works.
-                        val tint = if (working) Green else projectColor(File(s.directory).name.ifBlank { s.directory })
-                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
-                            Text(s.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", color = tint, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    badge = if (working) "Working" else null,
+        val shown = list.orEmpty().filter { query.isBlank() || it.title.contains(query, true) || it.directory.contains(query, true) }
+        when {
+            list == null && error == null -> Section(null) { Empty("Loading sessions…", "") }
+            shown.isEmpty() -> Section(null) { Empty(if (query.isBlank()) "No sessions yet" else "No results for “$query”", if (query.isBlank()) "Start one from the phone app." else "") }
+        }
+        // One card per project, like the phone: worktree sessions sit under the project they branch from.
+        var folded by remember { mutableStateOf(setOf<String>()) }
+        shown.groupBy { projectOf(it.directory).lowercase() }.values.forEach { group ->
+            val project = projectOf(group.first().directory)
+            val name = project.substringAfterLast('/').ifEmpty { project.ifEmpty { "No folder" } }
+            val key = project.lowercase()
+            val open = key !in folded || query.isNotBlank()
+            val working = group.count { busy[it.id] == true }
+            val tint = projectColor(name)
+            Section(null) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { folded = if (key in folded) folded - key else folded + key }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(s.directory)) }
-                    Btn("Share", kind = Kind.Secondary) { onShare(s) }
+                    Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
+                        Icon(Lucide.Folder, null, Modifier.size(16.dp), tint = tint)
+                    }
+                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (working > 0) Tag("$working working", Green)
+                    Tag("${group.size}", MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconBtn(Lucide.FolderOpen, "Open $name") { openFolder(File(project)) }
+                    Icon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (open) group.forEach { s ->
+                    Sep()
+                    val busyNow = busy[s.id] == true
+                    ListRow(
+                        s.title.ifBlank { "Untitled" },
+                        listOfNotNull(worktreeOf(s.directory)?.let { "worktree $it" }, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString("  ·  "),
+                        leading = {
+                            // The project's colour, the same one the phone gives it; green while it works.
+                            val t = if (busyNow) Green else tint
+                            Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
+                                Text(s.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", color = t, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        badge = if (busyNow) "Working" else null,
+                    ) {
+                        IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(s.directory)) }
+                        Btn("Share", kind = Kind.Secondary) { onShare(s) }
+                    }
                 }
             }
         }
@@ -784,6 +810,11 @@ private val AppIcon: ImageVector = ImageVector.Builder("PocketCode", 32.dp, 32.d
 // The phone app's colours: Nord, with its aurora green and yellow for status (deeper shades on the light theme).
 private val isDark @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
 private val Green @Composable get() = if (isDark) Color(0xFFA3BE8C) else Color(0xFF4F7A3A)
+/** As the phone files them: a session in <project>/.claude/worktrees/<name> belongs to <project>. */
+private val worktreeDir = Regex("^(.*)/\\.claude/worktrees/([^/]+)$")
+private fun projectOf(dir: String) = dir.replace('\\', '/').trimEnd('/').let { d -> worktreeDir.matchEntire(d)?.groupValues?.get(1) ?: d }
+private fun worktreeOf(dir: String) = worktreeDir.matchEntire(dir.replace('\\', '/').trimEnd('/'))?.groupValues?.get(2)
+
 /** Same list and order as the phone's Aurora.of, so a project has one colour on both. */
 @Composable
 private fun projectColor(key: String): Color {

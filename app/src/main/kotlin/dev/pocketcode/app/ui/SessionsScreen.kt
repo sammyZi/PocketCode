@@ -68,6 +68,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import com.composables.icons.lucide.Lucide
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.composables.icons.lucide.FolderPlus
 import com.composables.icons.lucide.Archive
 import com.composables.icons.lucide.ArchiveRestore
 import com.composables.icons.lucide.ArrowLeft
@@ -150,6 +153,8 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     val bottom = LocalBottomInset.current
     var refreshing by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
+    /** The folder (and its computer) a folder header's + starts in; null for the main New session button. */
+    var startIn by remember { mutableStateOf<Pair<BridgeClient, String>?>(null) }
     var renaming by remember { mutableStateOf<Row?>(null) }
     var deleting by remember { mutableStateOf<Row?>(null) }
     var info by remember { mutableStateOf<Pair<Row, List<Pair<String, String>>>?>(null) }
@@ -211,7 +216,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
             if (clients.isNotEmpty()) {
                 val source = remember { MutableInteractionSource() }
                 ExtendedFloatingActionButton(
-                    onClick = { creating = true },
+                    onClick = { startIn = null; creating = true },
                     icon = { Icon(rememberVectorPainter(Lucide.Plus), null) },
                     text = { Text("New session") },
                     interactionSource = source,
@@ -348,7 +353,8 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             val working = list.count { it.chat?.busy == true }
                             val waiting = list.count { (it.chat?.approvals?.size ?: 0) + (it.chat?.questions?.size ?: 0) > 0 }
                             item(key = "h:$key") {
-                                FolderHeader(folderName(path), list.size, open = open, working = working, waiting = waiting, modifier = Modifier.animateItem()) {
+                                FolderHeader(folderName(path), list.size, open = open, working = working, waiting = waiting, modifier = Modifier.animateItem(),
+                                    onNew = { startIn = list.first().client to path; creating = true }) {
                                     scope.launch { app.store.mark("opened", key, key !in opened) }
                                 }
                             }
@@ -367,7 +373,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
 
     if (creating) {
         NewSessionDialog(clients, filter, rows.map { projectOf(it.session.directory) }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
-            .entries.sortedByDescending { it.value }.map { it.key }.take(12), onDismiss = { creating = false }) { c, title, dir, agent, worktree ->
+            .entries.sortedByDescending { it.value }.map { it.key }.take(12), start = startIn, onDismiss = { creating = false }) { c, title, dir, agent, worktree ->
             creating = false
             act { onOpen(c.server.id, c.create(title, dir, agent, worktree).id) }
         }
@@ -445,7 +451,7 @@ private fun folderName(dir: String) = dir.replace('\\', '/').trimEnd('/').substr
 @Composable
 private fun FolderHeader(
     name: String, count: Int, open: Boolean, pin: Boolean = false, working: Int = 0, waiting: Int = 0,
-    modifier: Modifier = Modifier, onToggle: () -> Unit,
+    modifier: Modifier = Modifier, onNew: (() -> Unit)? = null, onToggle: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = if (open) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp)
@@ -468,6 +474,11 @@ private fun FolderHeader(
             if (waiting > 0) "$waiting waiting" else "$working working", style = MaterialTheme.typography.labelMedium, color = cs.surface,
             modifier = Modifier.clip(CircleShape).background(accent).padding(horizontal = 8.dp, vertical = 2.dp),
         )
+        // Start a session in this project, without picking its folder again.
+        if (onNew != null) Box(
+            Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onNew).semantics { contentDescription = "New session in $name" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(rememberVectorPainter(Lucide.Plus), null, Modifier.size(18.dp), tint = tint) }
         Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
             modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
         Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
@@ -539,7 +550,7 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
         },
         leadingContent = {
             // The project's colour, so sessions from one folder belong together wherever they're listed.
-            val tint = Aurora.of(folder.ifBlank { s.directory })
+            val tint = Aurora.of(folderName(projectOf(s.directory)))
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Aurora.working, strokeWidth = 2.dp)
                 else Text(s.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", color = tint, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -611,17 +622,20 @@ private fun markdown(title: String, chat: ChatState): String = buildString {
 private fun fileName(title: String) = title.ifBlank { "session" }.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().take(60).ifBlank { "session" }
 
 @Composable
-private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, folders: List<String>, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?, Boolean) -> Unit) {
+private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, folders: List<String>, start: Pair<BridgeClient, String>? = null, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?, Boolean) -> Unit) {
     var worktree by remember { mutableStateOf(false) }
-    var client by remember { mutableStateOf(clients.firstOrNull { filter in it.apps } ?: clients.first()) }
+    var client by remember { mutableStateOf(start?.first ?: clients.firstOrNull { filter in it.apps } ?: clients.first()) }
     var agent by remember(client) { mutableStateOf(filter.takeIf { it in client.apps } ?: client.apps.first()) }
     var title by remember { mutableStateOf("") }
-    var dir by remember(client) { mutableStateOf(client.info?.defaultDirectory.orEmpty()) }
+    // Folders you already work in, most used first, then the computer's default: picked, not typed on a phone keyboard.
+    val choices = remember(client, folders) { (listOfNotNull(start?.second) + folders + listOfNotNull(client.info?.defaultDirectory?.ifBlank { null })).distinct().take(6) }
+    var dir by remember(client) { mutableStateOf(choices.firstOrNull().orEmpty()) }
+    var typing by remember(client) { mutableStateOf(choices.isEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New session") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 if (clients.size > 1) {
                     clients.forEach { c ->
                         Row(Modifier.fillMaxWidth().clickable { client = c }, verticalAlignment = Alignment.CenterVertically) {
@@ -643,13 +657,15 @@ private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, folder
                     }
                 }
                 OutlinedTextField(title, { title = it }, label = { Text("Title (optional)") }, singleLine = true)
-                OutlinedTextField(dir, { dir = it }, label = { Text("Folder on the computer") }, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono))
-                // Folders you already work in, most used first: no typing a Windows path on a phone keyboard.
-                if (folders.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    folders.forEach { f ->
-                        androidx.compose.material3.FilterChip(dir == f, { dir = f }, label = { Text(f.substringAfterLast('/').substringAfterLast('\\'), maxLines = 1) })
-                    }
+                Text("Folder", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Space.xs))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    choices.forEach { f -> FolderChoice(f, selected = !typing && dir == f) { dir = f; typing = false } }
+                    FolderChoice(null, selected = typing) { typing = true; dir = "" }
                 }
+                if (typing) OutlinedTextField(
+                    dir, { dir = it }, label = { Text("Path on ${client.server.name}") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
+                )
                 // Like Claude Code: the session gets its own branch and copy of the files, so parallel sessions don't collide.
                 if (!client.server.direct) Row(Modifier.fillMaxWidth().clickable { worktree = !worktree }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -660,9 +676,31 @@ private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, folder
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(client, title, dir, agent.takeIf { it != "opencode" }, worktree) }) { Text("Start") } },
+        confirmButton = { TextButton(enabled = dir.isNotBlank(), onClick = { onCreate(client, title, dir, agent.takeIf { it != "opencode" }, worktree) }) { Text("Start") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** One folder to start in: its project colour, name and full path; null is "Other folder…", for typing a path. */
+@Composable
+private fun FolderChoice(path: String?, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val name = path?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')?.ifBlank { path }
+    val tint = if (path == null) cs.onSurfaceVariant else Aurora.of(name!!)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).background(if (selected) cs.primary.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Icon(rememberVectorPainter(if (path == null) Lucide.FolderPlus else Lucide.Folder), null, Modifier.size(16.dp), tint = tint)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name ?: "Other folder…", style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (path != null) Text(path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        }
+        if (selected) Icon(rememberVectorPainter(Lucide.Check), "Selected", Modifier.size(18.dp), tint = cs.primary)
+    }
 }
 
 @Composable

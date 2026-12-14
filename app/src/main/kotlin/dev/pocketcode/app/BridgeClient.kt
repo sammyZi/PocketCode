@@ -173,9 +173,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     // ponytail: one OkHttp client per pinned bridge, never closed; idle connections time out on their own.
     private val pinned = httpFor(server.pin)
     /** The bridge's public address, for away from its Wi-Fi; it tells us when that changes. */
-    @Volatile private var remoteUrl = server.remote
+    @Volatile var remoteUrl = server.remote; private set
     /** Connected through [remoteUrl]: Cloudflare's certificate, checked the usual way, instead of the pinned key. */
-    @Volatile private var viaRemote = false
+    @Volatile var viaRemote = false; private set
     private val http get() = if (viaRemote) sharedHttp else pinned
     private val base get() = remoteUrl?.takeIf { viaRemote } ?: server.url
 

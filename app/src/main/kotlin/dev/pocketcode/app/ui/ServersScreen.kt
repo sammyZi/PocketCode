@@ -250,7 +250,9 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
             delay(2_000)
         }
     }
-    val host = c.server.url.substringAfter("://").substringBefore('/')
+    // Which address it's on right now: the Wi-Fi one, or the public one (Cloudflare) when away. Read each ping.
+    val via = c.remoteUrl?.takeIf { c.viaRemote }
+    val host = (via ?: c.server.url).substringAfter("://").substringBefore('/')
     Row(
         modifier.fillMaxWidth().clickable { onOpen(c.server.id) }.padding(start = Space.m, end = Space.xs, top = if (nested) 8.dp else 12.dp, bottom = if (nested) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -271,7 +273,8 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
                 ms?.let { Text("$it ms", fontFamily = Mono, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant) }
             }
             Text(
-                "$host · ${if (isLan(host)) "Local network" else "Internet"} · ${if (c.server.direct) "OpenCode" else "Bridge"}",
+                "$host · ${if (via != null) "Over the internet" else if (isLan(host)) "Local network" else "Internet"}" +
+                    (if (via == null && c.remoteUrl != null) " · works away from Wi-Fi" else "") + " · ${if (c.server.direct) "OpenCode" else "Bridge"}",
                 fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(link.label(), style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -464,6 +467,12 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
                 }
             }
 
+            // The QR carries the computer's public address when "Reach this computer over the internet" is on.
+            if (!p.direct) Text(
+                if (p.remote != null) "Also works away from Wi-Fi, through ${p.remote.substringAfter("://")}"
+                else "Wi-Fi only. To use it anywhere, turn on Reach this computer over the internet on the computer, then scan its new code.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
             error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
