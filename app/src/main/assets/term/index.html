@@ -49,7 +49,13 @@
   }, { passive: true });
   document.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; }, { passive: true });
   // Tell the app the size only once the view has one (it can measure 0 high the first time round).
-  const start = () => { fitNow(); if (term.rows > 1) { term.focus(); Android.ready(term.cols, term.rows); } else setTimeout(start, 50); };
+  // Never wait more than 2 s: a terminal of the wrong size beats one stuck on "Starting".
+  const t0 = Date.now();
+  const start = () => {
+    fitNow();
+    if (term.rows > 1 || Date.now() - t0 > 2000) { Android.log('ready ' + term.cols + 'x' + term.rows + ' view ' + innerWidth + 'x' + innerHeight); term.focus(); Android.ready(term.cols, term.rows); }
+    else setTimeout(start, 50);
+  };
   start();
 </script>
 </body>

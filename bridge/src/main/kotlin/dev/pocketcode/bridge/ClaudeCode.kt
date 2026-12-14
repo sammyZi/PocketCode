@@ -790,7 +790,11 @@ class ClaudeCode(
                 blocks.forEachIndexed { i, b ->
                     when (b.str("type")) {
                         "text" -> b.str("text")?.takeUnless { it.isBlank() || it.trimStart().startsWith("<") }?.let {
-                            publish(sid, delta("$uuid:user_message_chunk", uuid, "user", it), "$uuid:user_message_chunk"); asked = true
+                            // Already shown from its "enqueue" line (typed while Claude was busy, taken right after):
+                            // this replaces that copy instead of showing the message twice.
+                            val queued = "queued:${it.trim().hashCode()}"
+                            val key = if (queuedShown.remove("$sid/$queued")) queued else "$uuid:user_message_chunk"
+                            publish(sid, delta(key, uuid, "user", it), key); asked = true
                         }
                         "image" -> b.obj("source")?.let { s ->
                             publish(sid, delta("$uuid:img$i", uuid, "user", "", image = "data:${s.str("media_type") ?: "image/png"};base64,${s.str("data").orEmpty()}"), "$uuid:img$i")

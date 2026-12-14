@@ -685,6 +685,9 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
                 }
             }
             item.reasoning -> Expandable(side, "Thinking", item.text, mono = false)
+            // Claude Code's /context report: a card instead of markdown tables.
+            item.role != "user" && item.text.trimStart().startsWith("## Context Usage") && parseContext(item.text) != null ->
+                ContextCard(remember(item.text) { parseContext(item.text)!! }, side)
             // Links in the accent colour, so it's clear they open something.
             else -> Markdown(
                 rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item),
@@ -1079,7 +1082,7 @@ private fun Confirm(title: String, text: String, action: String, onDismiss: () -
 )
 
 /** Plan mode wears the TUI's yellow (Nord aurora yellow), so it is obvious nothing will be edited. */
-private val PlanYellow = Color(0xFFEBCB8B)
+internal val PlanYellow = Color(0xFFEBCB8B)
 private val ClaudeOrange = Color(0xFFD97757)
 
 /** How full the context is and the account's usage limits, like Claude Code Desktop's context panel, with its actions. */

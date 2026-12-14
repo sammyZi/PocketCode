@@ -99,6 +99,9 @@ fun BrowserScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        // Fill the space Compose gives it: as wrap-content (Compose's default) the page's height is its
+                        // content's, so "100%" comes out one line tall.
+                        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false

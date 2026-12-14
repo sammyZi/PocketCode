@@ -145,6 +145,18 @@ class GoneFolderTest {
 /** Lines Claude Desktop writes to a session's transcript, as the bridge passes them on while following it. */
 class FollowTest {
     @Test
+    fun aQueuedMessageTakenAsATurnShowsOnce() = runBlocking {
+        val drafts = CopyOnWriteArrayList<Draft>()
+        val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log")) { drafts += it }
+        listOf(
+            """{"type":"queue-operation","operation":"enqueue","content":"terminal still stuck"}""",
+            """{"type":"user","uuid":"u9","message":{"role":"user","content":"terminal still stuck"}}""",
+        ).forEach { cc.followed("s1", ProtocolJson.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject) }
+        val keys = drafts.filter { it.type == EventType.MESSAGE_DELTA }.map { ProtocolJson.decodeFromJsonElement(MessageDelta.serializer(), it.data).partId }
+        assertEquals(1, keys.distinct().size)
+    }
+
+    @Test
     fun desktopLinesBecomeChatEvents() = runBlocking {
         val drafts = CopyOnWriteArrayList<Draft>()
         val cc = ClaudeCode(listOf("unused"), File.createTempFile("claude", ".log")) { drafts += it }
