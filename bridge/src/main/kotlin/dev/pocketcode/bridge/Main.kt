@@ -149,7 +149,7 @@ fun main(args: Array<String>) {
     val audit = Audit(File(home, "audit.jsonl"))
     val rules = Rules(File(home, "rules.json"))
     val scope = CoroutineScope(Dispatchers.Default)
-    val claude = if (ClaudeCode.AGENT in agents) ClaudeCode(ClaudeCode.defaultCommand(), File(home, "claude.log")) { d -> audit.observe(d); hub.publish(d) } else null
+    val claude = if (ClaudeCode.AGENT in agents) ClaudeCode(ClaudeCode.defaultCommand(), File(home, "claude.log"), desktop = ClaudeDesktop()) { d -> audit.observe(d); hub.publish(d) } else null
     if ("opencode" in agents) scope.launch {
         oc.stream { d ->
             audit.observe(d)

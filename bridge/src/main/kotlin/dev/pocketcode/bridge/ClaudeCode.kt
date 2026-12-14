@@ -56,6 +56,8 @@ class ClaudeCode(
     private val log: File,
     /** Claude Code's own folder (transcripts under projects/). */
     private val claudeHome: File = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path),
+    /** Claude Desktop's session list, so sessions the phone starts or continues show there too; null in tests. */
+    private val desktop: ClaudeDesktop? = null,
     private val emit: suspend (Draft) -> Unit,
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -295,6 +297,7 @@ class ClaudeCode(
             publishDiff(id)
             // What the adapter wrote this turn was already sent live; follow the file from here.
             file(id)?.length()?.let { synced[id] = it; offsets[id] = it }
+            desktop?.let { d -> runCatching { d.sync(id, folders[id] ?: ".", file(id)) }.onFailure { event(Style.bad("●") + " Claude Desktop's session list: ${it.message}") } }
         } finally {
             running -= id
             // Asks still open when the turn ends can't be answered any more: clear their cards.
