@@ -303,7 +303,7 @@ private fun PairPage(ui: BridgeUi) {
             Sep(); Field("Address", ui.baseUrl, mono = true) { IconBtn(Lucide.Copy, "Copy address") { clipboard.setText(AnnotatedString(ui.baseUrl)) } }
             Sep(); Field("New sessions in", ui.dir, mono = true) { IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(ui.dir)) } }
             Sep(); Field("Key", ui.keyPin.take(8), mono = true, note = "Matches the key shown in the app")
-            Sep(); Field("Agents", ui.apps.joinToString(", ") { if (it == ClaudeCode.AGENT) "Claude Code" else "OpenCode" }.ifEmpty { "None" })
+            Sep(); Field("Agents", ui.apps.joinToString(", ") { appName(it) }.ifEmpty { "None" })
         }
         Note(Lucide.Smartphone, "Your phone and this computer need to be on the same network, or both on Tailscale. To show a session to someone elsewhere, use Sharing.")
     }
@@ -381,7 +381,7 @@ private fun SessionsPage(ui: BridgeUi, busy: Map<String, Boolean>, onShare: (Ses
                     val busyNow = busy[s.id] == true
                     ListRow(
                         s.title.ifBlank { "Untitled" },
-                        listOfNotNull(worktreeOf(s.directory)?.let { "worktree $it" }, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString("  ·  "),
+                        listOfNotNull(worktreeOf(s.directory)?.let { "worktree $it" }, ago(s.updatedAt), appName(s.agent)).joinToString("  ·  "),
                         leading = {
                             // The project's colour, the same one the phone gives it; green while it works.
                             val t = if (busyNow) Green else tint

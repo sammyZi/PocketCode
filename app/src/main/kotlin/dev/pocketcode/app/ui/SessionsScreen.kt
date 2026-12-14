@@ -577,7 +577,7 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                         if (r.session.agent == "claude") item("Continue on computer", Lucide.SquareTerminal, "resume")
                         HorizontalDivider()
                         // Compact and fork are OpenCode's; JSON, media and info need OpenCode 2 paired directly.
-                        val oc = r.session.agent != "claude"
+                        val oc = CodingApp.of(r.session.agent) == CodingApp.OPENCODE
                         val direct = r.client.server.direct
                         if (oc) item("Compact", Lucide.FoldVertical, "compact")
                         if (oc) item("Fork", Lucide.GitFork, "fork")

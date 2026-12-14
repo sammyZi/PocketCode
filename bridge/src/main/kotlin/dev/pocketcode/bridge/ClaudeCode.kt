@@ -50,16 +50,25 @@ import java.util.concurrent.atomic.AtomicLong
  * Claude Code over the Agent Client Protocol: JSON-RPC, one message per line, on the stdio of
  * `@agentclientprotocol/claude-agent-acp`. Its sessions are Claude Code's own, the ones `claude` and
  * Claude Desktop's Code tab show, in every folder. Events come out as the same drafts OpenCode's do.
+ *
+ * The same client drives Grok Build (`grok agent stdio`, see [grok]): what its docs don't promise (listing and
+ * reopening sessions, modes, models) is used when it answers and skipped when it doesn't.
  */
 class ClaudeCode(
     private val command: List<String>,
     private val log: File,
-    /** Claude Code's own folder (transcripts under projects/). */
-    private val claudeHome: File = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path),
+    /** Claude Code's own folder (transcripts under projects/); null for an agent without Claude Code's transcripts. */
+    private val claudeHome: File? = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path),
     /** Claude Desktop's session list, so sessions the phone starts or continues show there too; null in tests. */
     private val desktop: ClaudeDesktop? = null,
+    /** The app's id in SessionInfo.agent and ModelInfo.providerId, and its name in messages. */
+    val agent: String = AGENT,
+    private val name: String = "Claude Code",
+    /** ACP auth methods to try after initialize, in order (only those the agent offers). */
+    private val auth: List<String> = emptyList(),
     private val emit: suspend (Draft) -> Unit,
 ) {
+    private val claude = agent == AGENT
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val lock = Mutex()
     private var proc: Process? = null
@@ -90,26 +99,31 @@ class ClaudeCode(
 
     fun owns(sessionId: String) = folders.containsKey(sessionId)
 
-    suspend fun sessions(): List<SessionInfo> =
+    /** Sessions started here, for an agent that can't list its own. */
+    private val made = ConcurrentHashMap<String, SessionInfo>()
+
+    suspend fun sessions(): List<SessionInfo> {
         // ponytail: first page only (the adapter returned all 197 here in one); follow nextCursor if that changes.
-        request("session/list", JsonObject(emptyMap()))["sessions"]?.jsonArray.orEmpty().map { it.jsonObject }.map { s ->
+        val r = runCatching { request("session/list", JsonObject(emptyMap())) }.getOrElse { e -> if (claude) throw e else return made.values.toList() }
+        return r["sessions"]?.jsonArray.orEmpty().map { it.jsonObject }.map { s ->
             val id = s.str("sessionId").orEmpty()
             folders[id] = s.str("cwd").orEmpty()
-            SessionInfo(id, s.str("title") ?: "Claude Code", s.str("cwd").orEmpty(), s.str("updatedAt")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0, AGENT)
+            SessionInfo(id, s.str("title") ?: name, s.str("cwd").orEmpty(), s.str("updatedAt")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0, agent)
         }
+    }
 
     suspend fun create(directory: String, title: String?): SessionInfo {
         val r = request("session/new", buildJsonObject { put("cwd", directory); putJsonArray("mcpServers") {} })
-        val id = r.str("sessionId") ?: error("Claude Code returned no session")
+        val id = r.str("sessionId") ?: error("$name returned no session")
         folders[id] = directory
         live += id
         options(r)
         modes(id, r)
         config(id, r)
         // Remote sessions ask before shell and writes (PRD §13): Manual mode, whatever Claude Code defaults to.
-        runCatching { setMode(id, "default") }
+        if (claude) runCatching { setMode(id, "default") }
         title?.let { t -> runCatching { request("session/set_title", buildJsonObject { put("sessionId", id); put("title", t) }) } }
-        return SessionInfo(id, title ?: "New session", directory, System.currentTimeMillis(), AGENT)
+        return SessionInfo(id, title ?: "New session", directory, System.currentTimeMillis(), agent).also { made[id] = it }
     }
 
     /** Switches the permission mode; phones hear it as a "claude.mode" event. */
@@ -163,7 +177,8 @@ class ClaudeCode(
 
     /** Claude Code's models, as offered for a session (a throwaway one when none is open yet: it leaves nothing on disk). */
     suspend fun models(): List<ModelInfo> {
-        if (modelList.isEmpty()) runCatching {
+        // Only Claude's adapter is known to leave nothing behind; others' models come with their first session.
+        if (modelList.isEmpty() && claude) runCatching {
             val r = request("session/new", buildJsonObject { put("cwd", System.getProperty("user.home")); putJsonArray("mcpServers") {} })
             options(r)
             r.str("sessionId")?.let { request("session/close", buildJsonObject { put("sessionId", it) }) }
@@ -216,12 +231,12 @@ class ClaudeCode(
             put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {}
             beforeMessage?.let { put("cursorId", "before:$it") }
         })
-        val fork = r.str("sessionId") ?: error("Claude Code returned no session")
+        val fork = r.str("sessionId") ?: error("$name returned no session")
         folders[fork] = folders[id] ?: "."
         live += fork
         modes(fork, r)
         config(fork, r)
-        return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), AGENT)
+        return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), agent)
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
@@ -245,7 +260,7 @@ class ClaudeCode(
         // One session, one Claude Code: if Claude Desktop (or a terminal's claude) has it open, it would go on beside us
         // with its own copy, and neither window would show the other's messages. Stop it there; carry on from here,
         // from the transcript on disk, which both read.
-        if (id !in running) {
+        if (id !in running && claude) {
             val others = runCatching { OtherClaude.with(id) }.getOrDefault(emptyList())
             if (others.isNotEmpty()) {
                 others.forEach(OtherClaude::stop)
@@ -263,12 +278,12 @@ class ClaudeCode(
             live -= id
         }
         load(id)
-        if (ref != null && ref.providerId == PROVIDER) {
+        if (ref != null && ref.providerId == agent) {
             request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", "model"); put("value", ref.modelId) })
         }
         running += id
         val turn = "you-${System.nanoTime()}"
-        val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: Claude Code takes images only)" }
+        val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: $name takes images only)" }
         publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", shown))), turn)
         files.filter { it.mime.startsWith("image/") }.forEachIndexed { i, img ->
             publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, "$turn:img$i", "user", "", image = img.url))), "$turn:img$i")
@@ -289,9 +304,9 @@ class ClaudeCode(
             }
             val msg = lastMessage[id] ?: turn
             val u = r.getOrNull()?.obj("usage")
-            val usage = Usage("anthropic", model[id].orEmpty(), (u?.num("inputTokens") ?: 0) + (u?.num("cachedReadTokens") ?: 0) + (u?.num("cachedWriteTokens") ?: 0), u?.num("outputTokens") ?: 0, cost[id] ?: 0.0)
+            val usage = Usage(if (claude) "anthropic" else agent, model[id].orEmpty(), (u?.num("inputTokens") ?: 0) + (u?.num("cachedReadTokens") ?: 0) + (u?.num("cachedWriteTokens") ?: 0), u?.num("outputTokens") ?: 0, cost[id] ?: 0.0)
             val stop = r.getOrNull()?.str("stopReason")
-            val err = r.exceptionOrNull()?.message ?: stop?.takeIf { it == "refusal" || it == "max_tokens" }?.let { "Claude Code stopped: $it" }
+            val err = r.exceptionOrNull()?.message ?: stop?.takeIf { it == "refusal" || it == "max_tokens" }?.let { "$name stopped: $it" }
             publish(id, Draft(id, EventType.MESSAGE_FINAL, JsonObject(toData(MessageFinal(msg, "assistant", model[id], err)) + ("usage" to toData(usage)))), "final:$msg")
             publish(id, Draft(id, EventType.SESSION_STATUS, toData(SessionStatus(false))))
             publishDiff(id)
@@ -420,7 +435,13 @@ class ClaudeCode(
         replaying += id
         val size = file(id)?.length()
         try {
-            val r = request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} })
+            val r = runCatching { request("session/load", buildJsonObject { put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {} }) }.getOrElse { e ->
+                if (claude) throw e
+                // Not every agent reopens past sessions: show why, and still let a prompt try.
+                publish(id, Draft(id, EventType.ERROR, toData(ErrorData("no_history", "$name didn't reopen this session (${e.message}), so its earlier messages aren't shown here."))), "no_history")
+                live += id
+                return
+            }
             options(r)
             modes(id, r)
             config(id, r)
@@ -464,7 +485,7 @@ class ClaudeCode(
         val m = r["configOptions"]?.jsonArray?.map { it.jsonObject }?.firstOrNull { it.str("id") == "model" } ?: return
         modelList = m["options"]?.jsonArray.orEmpty().map { it.jsonObject }
             .filter { it.str("value") != "default" }
-            .map { ModelInfo(PROVIDER, it.str("value").orEmpty(), it.str("name") ?: it.str("value").orEmpty()) }
+            .map { ModelInfo(agent, it.str("value").orEmpty(), it.str("name") ?: it.str("value").orEmpty()) }
     }
 
     private suspend fun writer(): Writer = lock.withLock {
@@ -475,12 +496,12 @@ class ClaudeCode(
         proc = p; out = w; live.clear()
         scope.launch {
             p.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.forEach { line -> runCatching { receive(ProtocolJson.parseToJsonElement(line).jsonObject) }.onFailure { event(Style.bad("●") + " Claude Code: ${it.message}") } }
+                lines.forEach { line -> runCatching { receive(ProtocolJson.parseToJsonElement(line).jsonObject) }.onFailure { event(Style.bad("●") + " $name: ${it.message}") } }
             }
-            calls.values.forEach { it.completeExceptionally(IOException("Claude Code stopped. See ${log.path}")) }
+            calls.values.forEach { it.completeExceptionally(IOException("$name stopped. See ${log.path}")) }
             calls.clear()
         }
-        call(w, "initialize", buildJsonObject {
+        val init = call(w, "initialize", buildJsonObject {
             put("protocolVersion", 1)
             // No file or terminal access offered: Claude Code uses its own tools, and asks the phone before running them.
             putJsonObject("clientCapabilities") {
@@ -496,6 +517,11 @@ class ClaudeCode(
             }
             putJsonObject("clientInfo") { put("name", "pocketcode-bridge"); put("version", VERSION) }
         })
+        // Signed in already (`grok login`) or by API key: say which, headless, so nothing opens a browser here.
+        authMethod(init["authMethods"]?.jsonArray?.mapNotNull { (it as? JsonObject)?.str("id") }, auth)?.let { m ->
+            runCatching { call(w, "authenticate", buildJsonObject { put("methodId", m); putJsonObject("_meta") { put("headless", true) } }) }
+                .onFailure { event(Style.bad("●") + " $name sign-in: ${it.message}") }
+        }
         w
     }
 
@@ -523,7 +549,7 @@ class ClaudeCode(
             method == null -> {
                 val call = (id as? JsonPrimitive)?.longOrNull?.let(calls::remove) ?: return
                 val err = m.obj("error")
-                if (err != null) call.completeExceptionally(IOException(err.str("message") ?: "Claude Code error")) else call.complete(m["result"] ?: JsonObject(emptyMap()))
+                if (err != null) call.completeExceptionally(IOException(err.str("message") ?: "$name error")) else call.complete(m["result"] ?: JsonObject(emptyMap()))
             }
             method == "session/request_permission" && id != null -> m.obj("params")?.let { permission(id, it) }
             method == "elicitation/create" && id != null -> m.obj("params")?.let { form(id, it) }
@@ -751,7 +777,7 @@ class ClaudeCode(
     private val followedTools = ConcurrentHashMap<String, ToolCall>()
 
     /** Claude Code's transcript of a session: projects/<folder>/<id>.jsonl in its config folder. */
-    private fun file(id: String): File? = paths[id] ?: File(claudeHome, "projects").listFiles()?.map { File(it, "$id.jsonl") }?.firstOrNull { it.isFile }?.also { paths[id] = it }
+    private fun file(id: String): File? = paths[id] ?: claudeHome?.let { File(it, "projects") }?.listFiles()?.map { File(it, "$id.jsonl") }?.firstOrNull { it.isFile }?.also { paths[id] = it }
 
     /**
      * Sends phones each step another Claude Code process (Desktop, the CLI) appends to an open session's transcript,
@@ -901,6 +927,26 @@ class ClaudeCode(
             return if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c") + npx else npx
         }
 
+        const val GROK = "grok"
+
+        /**
+         * Grok Build over ACP (`grok agent stdio`). Signed in with `grok login` (cached_token), or XAI_API_KEY
+         * (xai.api_key) when that's set.
+         */
+        fun grok(log: File, emit: suspend (Draft) -> Unit) = ClaudeCode(
+            (if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c") else emptyList()) + listOf("grok", "agent", "stdio"),
+            log, claudeHome = null, agent = GROK, name = "Grok Build",
+            auth = if (System.getenv("XAI_API_KEY").isNullOrBlank()) listOf("cached_token") else listOf("xai.api_key", "cached_token"),
+            emit = emit,
+        )
+
+        /** Whether Grok Build's CLI is on PATH. */
+        fun grokInstalled(): Boolean = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d -> listOf("grok", "grok.exe", "grok.cmd").any { File(d, it).isFile } }
+
+        /** The first of [wanted] the agent offers (any of them when it lists none); null when there's nothing to try. */
+        internal fun authMethod(offered: List<String>?, wanted: List<String>): String? =
+            wanted.firstOrNull { offered == null || it in offered }
+
         /** Whether Claude Code is used here: its CLI on PATH, or its sessions folder (Claude Desktop has one, the CLI may be off PATH). */
         fun installed(): Boolean = File(System.getenv("CLAUDE_CONFIG_DIR") ?: File(System.getProperty("user.home"), ".claude").path, "projects").isDirectory ||
             System.getenv("PATH").orEmpty().split(File.pathSeparator).any { d -> listOf("claude", "claude.exe", "claude.cmd").any { File(d, it).isFile } }
@@ -908,6 +954,9 @@ class ClaudeCode(
 }
 
 private fun JsonArray?.orEmpty(): JsonArray = this ?: JsonArray(emptyList())
+
+/** An app id from BridgeInfo.agents as people know it. */
+fun appName(id: String?) = when (id) { ClaudeCode.AGENT -> "Claude Code"; ClaudeCode.GROK -> "Grok Build"; else -> "OpenCode" }
 
 /**
  * Claude Code processes outside this bridge with a session open: Claude Desktop runs one per open session

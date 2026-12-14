@@ -86,8 +86,8 @@ private val usage = """
       --host <ip>         Address to listen on (default: Tailscale IP, else LAN IP; never 0.0.0.0 unless you pass it)
       --port <n>          Port (default 8787)
       --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)
-      --agent <list>      Apps to run: claude (Claude Code), or opencode for OpenCode 1.x through the bridge.
-                          Without it, the bridge asks. --agents works too
+      --agent <list>      Apps to run: claude (Claude Code), grok (Grok Build), or opencode for OpenCode 1.x through
+                          the bridge. Without it, the bridge asks (and adds Grok Build when grok is on PATH). --agents works too
       --dir <path>        Default workspace for new sessions (default: current folder; home when opened from an icon)
       --name <text>       Name shown on the phone (default: computer name)
       --devices           List paired devices and exit
@@ -128,7 +128,7 @@ fun main(args: Array<String>) {
     // phones pair with OpenCode 2 directly; --agents opencode still runs it through the bridge).
     val picked = (opts["agents"] ?: opts["agent"])?.split(',')?.map { it.trim().lowercase() }
     // A desktop gets the window; there's nothing to choose yet (Claude Code is the one app), so it isn't asked in the terminal.
-    val agents = (picked ?: if (gui) listOf(ClaudeCode.AGENT) else chooseApp()).toMutableList()
+    val agents = (picked ?: ((if (gui) listOf(ClaudeCode.AGENT) else chooseApp()) + listOfNotNull(ClaudeCode.GROK.takeIf { ClaudeCode.grokInstalled() }))).toMutableList()
     // One command: reuse an OpenCode that's already running, otherwise start a private one.
     var oc = OpenCode(
         opts["opencode"] ?: "http://127.0.0.1:4096",
@@ -150,6 +150,11 @@ fun main(args: Array<String>) {
     val rules = Rules(File(home, "rules.json"))
     val scope = CoroutineScope(Dispatchers.Default)
     val claude = if (ClaudeCode.AGENT in agents) ClaudeCode(ClaudeCode.defaultCommand(), File(home, "claude.log"), desktop = ClaudeDesktop()) { d -> audit.observe(d); hub.publish(d) } else null
+    val grok = if (ClaudeCode.GROK in agents) ClaudeCode.grok(File(home, "grok.log")) { d -> audit.observe(d); hub.publish(d) } else null
+    /** The ACP agents (Claude Code, Grok Build), and the one a session belongs to. */
+    val acps = listOfNotNull(claude, grok)
+    fun acp(sid: String) = acps.firstOrNull { it.owns(sid) }
+    val apps = agents.filter { it == "opencode" || acps.any { a -> a.agent == it } }
     if ("opencode" in agents) scope.launch {
         oc.stream { d ->
             audit.observe(d)
@@ -178,6 +183,7 @@ fun main(args: Array<String>) {
     row("Project", dir)
     if ("opencode" in agents) row("OpenCode", ocVersion?.let { Style.ok("● ") + it } ?: Style.bad("● unknown"))
     if (claude != null) row("Claude", Style.ok("● ") + "Claude Code" + Style.dim("  via npx @agentclientprotocol/claude-agent-acp"))
+    if (grok != null) row("Grok", Style.ok("● ") + "Grok Build" + Style.dim("  via grok agent stdio"))
     row("Key", pin.take(8) + Style.dim("  the app shows this too; they must match"))
     if (host == "0.0.0.0") println("\n  " + Style.bad("Listening on every interface.") + " Prefer Tailscale or a LAN address (--host).")
     if ("link" in opts) println("\n  $link\n  ${png.path}")
@@ -197,8 +203,8 @@ fun main(args: Array<String>) {
 
     val shares = Shares(
         hub,
-        history = { sid -> if (claude?.owns(sid) == true) claude.history(sid) else oc.history(sid) },
-        command = { cmd -> handle(oc, claude, rules, cmd) },
+        history = { sid -> acp(sid)?.history(sid) ?: oc.history(sid) },
+        command = { cmd -> handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) },
         home,
     )
     Runtime.getRuntime().addShutdownHook(Thread { Terminals.closeAll(); shares.close() })
@@ -229,13 +235,13 @@ fun main(args: Array<String>) {
                     call.json(PairResponse.serializer(), PairResponse(token, name))
                 }
             }
-            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, dir, remote.url.value)) } }
+            get("/info") { authed(pairing) { call.json(BridgeInfo.serializer(), BridgeInfo(name, VERSION, apps, dir, remote.url.value)) } }
             get("/sessions") {
                 authed(pairing) {
                     val d = call.request.queryParameters["directory"]
                     val open = if ("opencode" in agents) oc.sessions(d) else emptyList()
-                    // Claude Code's list fails alone if the adapter can't start, so OpenCode's still shows.
-                    val cc = claude?.let { runCatching { it.sessions() }.onFailure { e -> event(Style.bad("●") + " Claude Code: ${e.message}") }.getOrNull() }.orEmpty()
+                    // Each ACP agent's list fails alone if it can't start, so the others' still show.
+                    val cc = acps.flatMap { a -> runCatching { a.sessions() }.onFailure { e -> event(Style.bad("●") + " ${appName(a.agent)}: ${e.message}") }.getOrNull().orEmpty() }
                         .filter { d == null || it.directory.equals(d, ignoreCase = true) }
                     call.jsonList((open + cc).sortedByDescending { it.updatedAt })
                 }
@@ -244,7 +250,7 @@ fun main(args: Array<String>) {
                 authed(pairing) {
                     val req = call.body(CreateSession.serializer())
                     val folder = (req.directory ?: dir).let { if (req.worktree) Local.worktree(it) else it }
-                    val s = if (req.agent == ClaudeCode.AGENT) (claude ?: error("Claude Code isn't on this bridge")).create(folder, req.title)
+                    val s = if (req.agent != null && req.agent != "opencode") (acps.firstOrNull { it.agent == req.agent } ?: error("${appName(req.agent)} isn't on this bridge")).create(folder, req.title)
                         else oc.createSession(folder, req.title)
                     call.json(dev.pocketcode.protocol.SessionInfo.serializer(), s)
                 }
@@ -253,21 +259,22 @@ fun main(args: Array<String>) {
                 authed(pairing) {
                     val req = call.body(RenameSession.serializer())
                     val id = call.parameters["id"]!!
-                    if (claude?.owns(id) == true) { claude.rename(id, req.title); call.respondText("{}", ContentType.Application.Json) }
+                    val a = acp(id)
+                    if (a != null) { a.rename(id, req.title); call.respondText("{}", ContentType.Application.Json) }
                     else call.json(dev.pocketcode.protocol.SessionInfo.serializer(), oc.rename(id, req.title))
                 }
             }
             delete("/sessions/{id}") {
                 authed(pairing) {
                     val id = call.parameters["id"]!!
-                    if (claude?.owns(id) == true) claude.delete(id) else oc.delete(id)
+                    acp(id)?.delete(id) ?: oc.delete(id)
                     call.respondText("{}", ContentType.Application.Json)
                 }
             }
             get("/sessions/{id}/history") {
                 authed(pairing) {
                     val id = call.parameters["id"]!!
-                    call.jsonList((if (claude?.owns(id) == true) claude.history(id) else oc.history(id)).map { draftEvent(it) })
+                    call.jsonList((acp(id)?.history(id) ?: oc.history(id)).map { draftEvent(it) })
                 }
             }
             // Claude Code: fork a session (whole, or before one of its user messages), and the account's usage limits.
@@ -295,7 +302,7 @@ fun main(args: Array<String>) {
             get("/preview-servers") {
                 authed(pairing) {
                     val q = call.request.queryParameters["directory"]
-                    val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                    val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || acps.any { it.knows(f) } } ?: dir
                     call.respondText(Preview.servers(folder).toString(), ContentType.Application.Json)
                 }
             }
@@ -314,7 +321,7 @@ fun main(args: Array<String>) {
             get("/models") {
                 authed(pairing) {
                     val open = if ("opencode" in agents) oc.models() else emptyList()
-                    call.jsonList(open + (claude?.let { runCatching { it.models() }.getOrNull() }.orEmpty()))
+                    call.jsonList(open + acps.flatMap { a -> runCatching { a.models() }.getOrNull().orEmpty() })
                 }
             }
             get("/audit") { authed(pairing) { call.jsonList<AuditEntry>(audit.recent(call.request.queryParameters["limit"]?.toIntOrNull() ?: 200)) } }
@@ -348,7 +355,7 @@ fun main(args: Array<String>) {
                         // Commit (and push) from the phone, on any bridge: git on this computer, in a folder it knows.
                         if (path == "vcs/commit" || path == "vcs/commit-message" || path == "vcs/push" || path == "vcs/status") {
                             val q = call.request.queryParameters["directory"]
-                            val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                            val folder = q?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || acps.any { it.knows(f) } } ?: dir
                             if (path == "vcs/push" || path == "vcs/status") {
                                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { if (path == "vcs/push") Local.push(folder) else Local.status(folder) }
                                 return@authed call.respondText(r.toString(), ContentType.Application.Json)
@@ -363,10 +370,10 @@ fun main(args: Array<String>) {
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)
                         }
                         // Claude Code's question cards are answered the way OpenCode's are.
-                        Regex("question/([^/]+)/(reply|reject)").matchEntire(path)?.takeIf { claude?.asking(it.groupValues[1]) == true }?.let { m ->
+                        Regex("question/([^/]+)/(reply|reject)").matchEntire(path)?.let { m -> acps.firstOrNull { it.asking(m.groupValues[1]) }?.let { a -> m to a } }?.let { (m, a) ->
                             val answers = if (m.groupValues[2] == "reject") null else
                                 (ProtocolJson.parseToJsonElement(call.receiveText()) as JsonObject)["answers"]?.jsonArray?.map { a -> a.jsonArray.map { it.jsonPrimitive.content } }.orEmpty()
-                            claude!!.answerForm(m.groupValues[1], answers)
+                            a.answerForm(m.groupValues[1], answers)
                             return@authed call.respondText("true", ContentType.Application.Json)
                         }
                         // No OpenCode here (a Claude Code bridge): files and git come from this computer's disk.
@@ -374,7 +381,7 @@ fun main(args: Array<String>) {
                             val q = call.request.queryParameters.entries().associate { it.key to it.value.firstOrNull().orEmpty() }
                             val body = if (call.request.httpMethod == io.ktor.http.HttpMethod.Get) "" else call.receiveText()
                             // Only the bridge's folder and Claude Code session folders, never any path a phone names.
-                            val folder = q["directory"]?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || claude?.knows(f) == true } ?: dir
+                            val folder = q["directory"]?.takeIf { f -> File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || acps.any { it.knows(f) } } ?: dir
                             val res = runCatching { Terminals.handle(path, call.request.httpMethod.value, body, folder) ?: Local.handle(path, q, body, folder) }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Failed", status = HttpStatusCode.BadRequest) }
                                 ?: return@authed call.respondText("Not on a Claude Code bridge", status = HttpStatusCode.NotFound)
@@ -418,7 +425,7 @@ fun main(args: Array<String>) {
                 try {
                     for (frame in incoming) {
                         val cmd = (frame as? Frame.Text)?.readText()?.let { runCatching { ProtocolJson.decodeFromString(Command.serializer(), it) }.getOrNull() } ?: continue
-                        runCatching { handle(oc, claude, rules, cmd) }.onFailure {
+                        runCatching { handle(oc, acp(cmd.sessionId.orEmpty()), rules, cmd) }.onFailure {
                             push(Event(0, cmd.sessionId, type = EventType.ERROR, ts = now(), data = toData(ErrorData("command_failed", it.message ?: "Command failed", true))))
                         }
                     }
@@ -431,11 +438,11 @@ fun main(args: Array<String>) {
     if (gui) {
         println("  " + Style.dim("The PocketCode window is open. Closing it keeps the bridge in the tray; Quit there to stop."))
         runWindow(BridgeUi(
-            name, baseUrl, dir, pin, agents.filter { it == "opencode" || (it == ClaudeCode.AGENT && claude != null) }, pairing,
+            name, baseUrl, dir, pin, apps, pairing,
             link = { pairing.link(baseUrl, pin, remote.url.value) },
             sessions = {
                 val open = if ("opencode" in agents) oc.sessions(null) else emptyList()
-                open + (claude?.let { runCatching { it.sessions() }.getOrNull() }.orEmpty())
+                open + acps.flatMap { a -> runCatching { a.sessions() }.getOrNull().orEmpty() }
             },
             hub, shares, settings, home, startHidden = "minimized" in opts, remote = remote, remoteOn = { remoteOn(it) },
         ))
@@ -455,9 +462,10 @@ private fun chooseApp(): List<String> {
     return listOf(ClaudeCode.AGENT)
 }
 
+/** [claude]: the ACP agent (Claude Code or Grok Build) that owns the command's session, if one does. */
 private suspend fun handle(oc: OpenCode, claude: ClaudeCode?, rules: Rules, cmd: Command) {
     val sid = cmd.sessionId ?: error("sessionId missing")
-    if (claude?.owns(sid) == true) return when (cmd.type) {
+    if (claude != null) return when (cmd.type) {
         CommandType.PROMPT -> cmd.payload<Prompt>().let { claude.prompt(sid, it.text, it.model, it.files) }
         CommandType.INTERRUPT -> claude.cancel(sid)
         // A card whose ask is gone (turn stopped, bridge restarted): just take it off the phone.

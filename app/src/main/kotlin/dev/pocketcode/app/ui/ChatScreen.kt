@@ -194,16 +194,18 @@ fun ChatScreen(
     val sessions by client.sessions.collectAsState()
     val choice = client.modelChoice.collectAsState().value[sessionId]
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
-    // Claude Code runs through the bridge's ACP adapter: chat, approvals, models and to-dos, none of OpenCode's session tools.
+    // Claude Code (and Grok Build) run through the bridge's ACP client: chat, approvals, models and to-dos, none of
+    // OpenCode's session tools. [claude] is that layout; [isClaude] adds what only Claude Code has (fork, usage limits).
     // Decided once per chat: a list refresh that briefly lacks the session must not swap the whole screen (and the
     // voice recorder in it) between two layouts. A Claude-only bridge's sessions are all Claude Code's.
     val agentOf = sessions.firstOrNull { it.id == sessionId }?.agent
     val claude = rememberSaveable(sessionId, agentOf != null) {
-        agentOf?.let { it == CodingApp.CLAUDE.id } ?: (!client.server.direct && "opencode" !in client.apps)
+        agentOf?.let { it == CodingApp.CLAUDE.id || it == CodingApp.GROK.id } ?: (!client.server.direct && "opencode" !in client.apps)
     }
+    val isClaude = claude && agentOf != CodingApp.GROK.id
     // Claude Code chats wear Claude's orange, like Claude Code Desktop: buttons, ticks, tool names, the activity line.
     val cs0 = MaterialTheme.colorScheme
-    if (claude && cs0.primary != ClaudeOrange) {
+    if (isClaude && cs0.primary != ClaudeOrange) {
         val tint = ClaudeOrange.copy(alpha = 0.16f).compositeOver(cs0.surface)
         MaterialTheme(colorScheme = cs0.copy(primary = ClaudeOrange, onPrimary = Color.White, primaryContainer = tint, onPrimaryContainer = ClaudeOrange, secondaryContainer = tint, onSecondaryContainer = ClaudeOrange)) {
             ChatScreen(serverId, sessionId, onBack, onDiff, onOpenSession, onFiles, onTerminal, onOpenFile, onBrowser)
@@ -336,7 +338,7 @@ fun ChatScreen(
                             Item("Files", Lucide.FolderTree, onClick = onFiles)
                             if (!client.server.direct) Item("Browser", Lucide.Globe, onClick = onBrowser)
                             if (claude) Item("Background tasks" + chat.tasks.count { it.state == "running" }.let { if (it > 0) " ($it)" else "" }, Lucide.Layers) { sheet = "tasks" }
-                            if (claude) Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
+                            if (isClaude) Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
                             if (!claude) {
                                 Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.fork(sessionId)) } }
                                 Item("Compact", Lucide.Shrink, online && !chat.busy) { act { client.compact(sessionId) } }
@@ -368,7 +370,7 @@ fun ChatScreen(
                     if (claude) {
                         val running = chat.tasks.count { it.state == "running" }
                         var limit by remember { mutableStateOf<String?>(null) }
-                        LaunchedEffect(chat.busy) { if (!chat.busy) runCatching { limit = usageWarning(client.claudeQuota()) } }
+                        LaunchedEffect(chat.busy) { if (!chat.busy && isClaude) runCatching { limit = usageWarning(client.claudeQuota()) } }
                         val todoNow = chat.todos.firstOrNull { it.status == "in_progress" }
                         val todoLeft = chat.todos.any { it.status != "completed" && it.status != "cancelled" }
                         // Wraps onto a second line rather than running off the screen.
@@ -433,7 +435,7 @@ fun ChatScreen(
             // OpenCode 2 can't edit or delete messages; only copy and select there.
             editable = !client.server.direct && !claude,
             // Claude Code: ask again differently from here, in a fork (the original stays as it was).
-            onRetry = if (claude && item.role == "user" && !item.messageId.startsWith("you-") && !item.messageId.startsWith("queued:")) ({ retrying = item; held = null }) else null,
+            onRetry = if (isClaude && item.role == "user" && !item.messageId.startsWith("you-") && !item.messageId.startsWith("queued:")) ({ retrying = item; held = null }) else null,
             onDismiss = { held = null },
             onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
             onSelect = { selecting = item; held = null },
@@ -490,7 +492,7 @@ fun ChatScreen(
             sheet = null
         }
     }
-    if (picking) ModelSheet(client, choice, claude, onDismiss = { picking = false }) { ref ->
+    if (picking) ModelSheet(client, choice, if (claude) agentOf ?: CodingApp.CLAUDE.id else null, onDismiss = { picking = false }) { ref ->
         client.modelChoice.value = client.modelChoice.value.let { if (ref == null) it - sessionId else it + (sessionId to ref) }
         picking = false
     }
@@ -1117,9 +1119,9 @@ private fun Composer(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelSheet(client: BridgeClient, current: ModelRef?, claude: Boolean, onDismiss: () -> Unit, onPick: (ModelRef?) -> Unit) {
-    // Claude Code's models come from the bridge under the "claude" provider; OpenCode's are everything else.
-    val models = client.models.collectAsState().value.filter { (it.providerId == CodingApp.CLAUDE.id) == claude }
+private fun ModelSheet(client: BridgeClient, current: ModelRef?, acp: String?, onDismiss: () -> Unit, onPick: (ModelRef?) -> Unit) {
+    // An ACP app's models come from the bridge under its id as provider ("claude", "grok"); OpenCode's are everything else.
+    val models = client.models.collectAsState().value.filter { if (acp != null) it.providerId == acp else it.providerId != CodingApp.CLAUDE.id && it.providerId != CodingApp.GROK.id }
     var query by remember { mutableStateOf("") }
     val shown = models.filter { query.isBlank() || it.name.contains(query, true) || it.providerId.contains(query, true) || it.modelId.contains(query, true) }
     // Opens at full height, and the list ends above the keyboard, so searching never hides the results.

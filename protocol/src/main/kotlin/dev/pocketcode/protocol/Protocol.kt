@@ -146,7 +146,7 @@ object CommandType {
 @Serializable
 data class SessionInfo(val id: String, val title: String, val directory: String, val updatedAt: Long, val agent: String = "opencode")
 
-/** [agent]: "opencode" (default) or "claude", from [BridgeInfo.agents]. */
+/** [agent]: "opencode" (default), "claude" or "grok", from [BridgeInfo.agents]. */
 /** [worktree]: start it in a new git worktree of the folder's repository (its own branch and files), like Claude Code. */
 @Serializable data class CreateSession(val title: String? = null, val directory: String? = null, val agent: String? = null, val worktree: Boolean = false)
 
