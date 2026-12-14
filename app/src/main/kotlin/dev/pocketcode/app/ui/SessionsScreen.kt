@@ -137,7 +137,10 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     if (serverId != null && clients.isEmpty()) return onBack()
     val rows by remember(clients) {
         if (clients.isEmpty()) flowOf(emptyList())
-        else combine(clients.map { c -> combine(c.sessions, c.chats) { s, ch -> s.map { Row(c, it, ch[it.id]) } } }) { lists ->
+        else combine(clients.map { c -> combine(c.sessions, c.chats, c.link) { s, ch, l ->
+            // Offline, the last "working" may be stale: show it only while the computer is reachable.
+            s.map { Row(c, it, ch[it.id]?.let { x -> if (l == Link.Online) x else x.copy(busy = false) }) }
+        } }) { lists ->
             lists.flatMap { it }.sortedByDescending { it.session.updatedAt }
         }
     }.collectAsState(initial = emptyList())

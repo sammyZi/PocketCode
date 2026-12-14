@@ -188,8 +188,9 @@ fun ChatScreen(
 ) {
     val app = LocalContext.current.app
     val client = app.clients.collectAsState().value[serverId] ?: return onBack()
-    val chat = client.chats.collectAsState().value[sessionId] ?: ChatState()
     val link by client.link.collectAsState()
+    // An offline computer can't say it finished: don't claim it's still working. Back online, its state returns.
+    val chat = (client.chats.collectAsState().value[sessionId] ?: ChatState()).let { if (link == Link.Online) it else it.copy(busy = false) }
     val sessions by client.sessions.collectAsState()
     val choice = client.modelChoice.collectAsState().value[sessionId]
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
