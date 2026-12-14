@@ -227,16 +227,18 @@ class ClaudeCode(
      */
     suspend fun fork(id: String, beforeMessage: String?): SessionInfo {
         load(id)
-        val r = request("session/fork", buildJsonObject {
-            put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {}
-            beforeMessage?.let { put("cursorId", "before:$it") }
-        })
+        val r = runCatching {
+            request("session/fork", buildJsonObject {
+                put("sessionId", id); put("cwd", folders[id] ?: "."); putJsonArray("mcpServers") {}
+                beforeMessage?.let { put("cursorId", "before:$it") }
+            })
+        }.getOrElse { throw IOException("$name couldn't fork this session: ${it.message}") }
         val fork = r.str("sessionId") ?: error("$name returned no session")
         folders[fork] = folders[id] ?: "."
         live += fork
         modes(fork, r)
         config(fork, r)
-        return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), agent)
+        return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), agent).also { made[fork] = it }
     }
 
     suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {

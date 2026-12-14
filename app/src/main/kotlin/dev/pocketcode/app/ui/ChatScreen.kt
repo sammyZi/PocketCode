@@ -195,7 +195,7 @@ fun ChatScreen(
     val choice = client.modelChoice.collectAsState().value[sessionId]
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.ifBlank { null } ?: "Session"
     // Claude Code (and Grok Build) run through the bridge's ACP client: chat, approvals, models and to-dos, none of
-    // OpenCode's session tools. [claude] is that layout; [isClaude] adds what only Claude Code has (fork, usage limits).
+    // OpenCode's session tools. [claude] is that layout; [isClaude] adds what only Claude Code has (its orange, usage limits).
     // Decided once per chat: a list refresh that briefly lacks the session must not swap the whole screen (and the
     // voice recorder in it) between two layouts. A Claude-only bridge's sessions are all Claude Code's.
     val agentOf = sessions.firstOrNull { it.id == sessionId }?.agent
@@ -338,7 +338,7 @@ fun ChatScreen(
                             Item("Files", Lucide.FolderTree, onClick = onFiles)
                             if (!client.server.direct) Item("Browser", Lucide.Globe, onClick = onBrowser)
                             if (claude) Item("Background tasks" + chat.tasks.count { it.state == "running" }.let { if (it > 0) " ($it)" else "" }, Lucide.Layers) { sheet = "tasks" }
-                            if (isClaude) Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
+                            if (claude) Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
                             if (!claude) {
                                 Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.fork(sessionId)) } }
                                 Item("Compact", Lucide.Shrink, online && !chat.busy) { act { client.compact(sessionId) } }
@@ -435,7 +435,7 @@ fun ChatScreen(
             // OpenCode 2 can't edit or delete messages; only copy and select there.
             editable = !client.server.direct && !claude,
             // Claude Code: ask again differently from here, in a fork (the original stays as it was).
-            onRetry = if (isClaude && item.role == "user" && !item.messageId.startsWith("you-") && !item.messageId.startsWith("queued:")) ({ retrying = item; held = null }) else null,
+            onRetry = if (claude && item.role == "user" && !item.messageId.startsWith("you-") && !item.messageId.startsWith("queued:")) ({ retrying = item; held = null }) else null,
             onDismiss = { held = null },
             onCopy = { clipboard.setText(AnnotatedString(item.text)); held = null },
             onSelect = { selecting = item; held = null },

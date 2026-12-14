@@ -34,6 +34,9 @@ class GrokTest {
         // No session/load: a past session opens with a note instead of failing.
         g.remember("old", "/work")
         assertEquals(EventType.ERROR, g.history("old").first().type)
+        // No session/fork: a clear message, not a raw protocol error.
+        val e = runCatching { g.fork("g1", null) }.exceptionOrNull()
+        assertTrue(e?.message.orEmpty().startsWith("Grok Build couldn't fork"))
     }
 
     @Test

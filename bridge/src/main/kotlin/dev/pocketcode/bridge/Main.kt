@@ -277,12 +277,13 @@ fun main(args: Array<String>) {
                     call.jsonList((acp(id)?.history(id) ?: oc.history(id)).map { draftEvent(it) })
                 }
             }
-            // Claude Code: fork a session (whole, or before one of its user messages), and the account's usage limits.
+            // ACP agents: fork a session (whole, or before one of its user messages). Claude Code: the account's usage limits.
             post("/sessions/{id}/fork") {
                 authed(pairing) {
-                    val cc = claude ?: error("Claude Code isn't on this bridge")
+                    val id = call.parameters["id"]!!
+                    val cc = acp(id) ?: error("Only Claude Code and Grok Build sessions fork here")
                     val before = call.request.queryParameters["before"]
-                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), cc.fork(call.parameters["id"]!!, before))
+                    call.json(dev.pocketcode.protocol.SessionInfo.serializer(), cc.fork(id, before))
                 }
             }
             // The phone's browser: pages of this computer's own servers (localhost only), like Claude Code Desktop's preview.
@@ -308,7 +309,7 @@ fun main(args: Array<String>) {
             }
             post("/sessions/{id}/tasks/{task}/stop") {
                 authed(pairing) {
-                    val cc = claude ?: error("Claude Code isn't on this bridge")
+                    val cc = acp(call.parameters["id"]!!) ?: error("Not a Claude Code or Grok Build session")
                     call.respondText(cc.stopTask(call.parameters["id"]!!, call.parameters["task"]!!).toString(), ContentType.Application.Json)
                 }
             }
