@@ -290,10 +290,15 @@ object Local {
 
     /** Runs git in [dir]; null when it fails (not a repository, no commits yet, git missing). */
     private fun git(dir: File, args: List<String>, input: String? = null): String? = runCatching {
-        val p = ProcessBuilder(listOf("git", "-C", dir.path) + args).redirectErrorStream(false).start()
-        if (input != null) p.outputStream.bufferedWriter().use { it.write(input) } else p.outputStream.close()
-        val out = p.inputStream.bufferedReader().readText()
-        p.errorStream.close()
-        if (!p.waitFor(20, TimeUnit.SECONDS) || p.exitValue() != 0) null else out
+        // Output to a file and errors dropped: an unread pipe that fills (git's usage text outside a repository) stalls
+        // git, and reading before waiting made the time limit never apply, so a chat's history never loaded.
+        val out = File.createTempFile("pocketcode-git", ".out")
+        try {
+            val p = ProcessBuilder(listOf("git", "-C", dir.path) + args)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(out).start()
+            if (input != null) p.outputStream.bufferedWriter().use { it.write(input) } else p.outputStream.close()
+            if (!p.waitFor(20, TimeUnit.SECONDS)) { p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly(); null }
+            else if (p.exitValue() != 0) null else out.readText()
+        } finally { out.delete() }
     }.getOrNull()
 }

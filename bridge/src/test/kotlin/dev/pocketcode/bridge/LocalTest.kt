@@ -44,6 +44,13 @@ class LocalTest {
         assertTrue(runCatching { Local.commit(wt, """{"message":" "}""") }.isFailure)
     }
 
+    @Test(timeout = 15_000)
+    fun aFolderOutsideAnyRepositoryHasNoChangesAndDoesNotHang() {
+        // git prints a long usage text there; unread, it used to stall git and the bridge with it.
+        val plain = Files.createTempDirectory("pc-plain").toFile()
+        assertTrue(Local.diff(plain.path).isEmpty())
+    }
+
     @Test
     fun pushGoesToTheRemoteTheRepositoryReallyUses() {
         // Like a fork set up by hand: "origin" is a leftover, main tracks "mytube", and a worktree's new branch has no upstream.
