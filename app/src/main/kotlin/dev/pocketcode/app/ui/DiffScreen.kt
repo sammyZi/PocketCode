@@ -125,11 +125,6 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             // Committing (and pushing) can take a while: a bar under the title until it's done.
             if (busy || pushing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
-            when {
-                diff.isEmpty() && error == null && working == null -> androidx.compose.material3.CircularProgressIndicator(Modifier.padding(Space.l))
-                diff.isEmpty() && error == null ->
-                    Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 // Where the branch stands: what's left to commit, and commits waiting to go to GitHub with a Push button.
                 vcs?.let { v ->
@@ -159,6 +154,13 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
                                 }) { Text("Push") }
                             }
                         }
+                    }
+                }
+                // Below the branch card, not under it.
+                if (diff.isEmpty() && error == null) item(key = "empty") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        if (working == null) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(Space.l))
+                        else Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 error?.let { item { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) } }
