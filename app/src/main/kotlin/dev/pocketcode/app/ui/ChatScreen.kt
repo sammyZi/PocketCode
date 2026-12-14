@@ -123,6 +123,9 @@ import dev.pocketcode.app.builtinCommands
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -131,6 +134,7 @@ import dev.pocketcode.protocol.ToolCall
 import dev.pocketcode.protocol.ToolStatus
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -188,12 +192,17 @@ fun ChatScreen(
 
     DisposableEffect(sessionId) {
         app.visibleSession = sessionId
+        // Opening the chat answers its notification.
+        runCatching { androidx.core.app.NotificationManagerCompat.from(app).cancel(sessionId.hashCode()) }
         onDispose { if (app.visibleSession == sessionId) app.visibleSession = null }
     }
     // Until the history arrives, show a spinner, not the empty-session hint.
     var loaded by remember(sessionId) { mutableStateOf(false) }
-    LaunchedEffect(sessionId) {
-        runCatching { client.open(sessionId) }.onFailure { snack.showSnackbar("Couldn't load history: ${it.message}") }
+    var loadError by remember(sessionId) { mutableStateOf<String?>(null) }
+    var retry by remember(sessionId) { mutableStateOf(0) }
+    LaunchedEffect(sessionId, retry) {
+        loaded = false; loadError = null
+        runCatching { client.open(sessionId) }.onFailure { loadError = it.message ?: "The computer didn't answer" }
         loaded = true
     }
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { snack.showSnackbar(it.message ?: "Failed") } }
@@ -242,7 +251,7 @@ fun ChatScreen(
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
-                Messages(chat, loaded, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff) { held = it }
+                Messages(chat, loaded, loadError, { retry++ }, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff, onOpenFile) { held = it }
             }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
@@ -323,14 +332,25 @@ fun ChatScreen(
                         val running = chat.tasks.count { it.state == "running" }
                         var limit by remember { mutableStateOf<String?>(null) }
                         LaunchedEffect(chat.busy) { if (!chat.busy) runCatching { limit = usageWarning(client.claudeQuota()) } }
-                        if (running > 0 || limit != null) Row(Modifier.fillMaxWidth().padding(horizontal = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                        val todoNow = chat.todos.firstOrNull { it.status == "in_progress" }
+                        val todoLeft = chat.todos.any { it.status != "completed" && it.status != "cancelled" }
+                        if (running > 0 || limit != null || todoLeft) Row(Modifier.fillMaxWidth().padding(horizontal = Space.s).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                            // Claude's to-do list, like the CLI shows it as it works: how far along, and what's being done.
+                            if (todoLeft) androidx.compose.material3.AssistChip(
+                                onClick = { sheet = "todos" },
+                                label = {
+                                    Text("${chat.todos.count { it.status == "completed" }}/${chat.todos.size}" + (todoNow?.let { " · ${it.content}" } ?: ""),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                                },
+                                leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_list_todo), null, Modifier.size(16.dp)) },
+                            )
                             if (running > 0) androidx.compose.material3.AssistChip(
                                 onClick = { sheet = "tasks" },
                                 label = { Text(if (running == 1) "1 background task" else "$running background tasks") },
                                 leadingIcon = { androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp) },
                             )
                             limit?.let {
-                                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f, fill = false)) {
+                                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 300.dp)) {
                                     Text(it, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                                 }
                             }
@@ -343,6 +363,11 @@ fun ChatScreen(
                         ApprovalCard(a, online, client.server.name) { d -> act { client.respond(sessionId, a.approvalId, d) } }
                     }
                     Composer(
+                        draft = client.drafts.value[sessionId].orEmpty(),
+                        onDraft = { d -> client.drafts.update { if (d.isBlank()) it - sessionId else it + (sessionId to d) } },
+                        findFiles = if (client.server.direct) null else { q ->
+                            client.ocGet<List<String>>("find/file?query=${java.net.URLEncoder.encode(q, Charsets.UTF_8)}&dirs=false&limit=8", client.dirOf(sessionId))
+                        },
                         model = choice?.let { c -> client.models.value.firstOrNull { it.providerId == c.providerId && it.modelId == c.modelId }?.name ?: c.modelId },
                         agent = if (claude) chat.modes.firstOrNull { it.id == chat.mode }?.name ?: chat.mode?.let { "Manual" }
                             else agent ?: agents.firstOrNull()?.name ?: "build",
@@ -434,7 +459,10 @@ fun ChatScreen(
 }
 
 @Composable
-private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, padding: PaddingValues, onDiff: () -> Unit, onHold: (TextItem) -> Unit) {
+private fun Messages(
+    chat: ChatState, loaded: Boolean, loadError: String?, onRetry: () -> Unit, modifier: Modifier, padding: PaddingValues,
+    onDiff: () -> Unit, onOpenFile: (String) -> Unit, onHold: (TextItem) -> Unit,
+) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
     // Stick to the newest message while the user is at the bottom; jumping, not animating, avoids flicker per token.
@@ -444,6 +472,12 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
             if (!loaded) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 CircularProgressIndicator()
                 Text("Loading messages…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            // A history that failed to load isn't an empty session: say so, and offer another go.
+            else if (loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                Text("Couldn't load this chat's history", style = MaterialTheme.typography.titleMedium)
+                Text(loadError, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                androidx.compose.material3.FilledTonalButton(onClick = onRetry) { Text("Try again") }
             }
             else Text("Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         }
@@ -463,12 +497,12 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
             verticalArrangement = Arrangement.spacedBy(Space.s),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + Space.s, bottom = padding.calculateBottomPadding() + Space.s),
         ) {
-            if (chat.busy && liveGroup == null) item(key = "activity") { ActivityLine(items.firstOrNull(), Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
+            if (chat.busy && liveGroup == null) item(key = "activity") { ActivityLine(items.firstOrNull(), chat.busySince, Modifier.animateItem(placementSpec = null).padding(horizontal = Space.m)) }
             items(rows, key = { (it as? Steps)?.key ?: (it as? Changes)?.key ?: (it as Item).key }, contentType = { it::class }) { row ->
                 Box(Modifier.animateItem(placementSpec = null)) {
                     when (row) {
-                        is Steps -> StepsView(row, live = row === liveGroup, Modifier.padding(horizontal = Space.m))
-                        is Changes -> ChangesCard(row, onDiff, Modifier.padding(horizontal = Space.m))
+                        is Steps -> StepsView(row, live = row === liveGroup, chat.busySince, Modifier.padding(horizontal = Space.m))
+                        is Changes -> ChangesCard(row, onDiff, onOpenFile, Modifier.padding(horizontal = Space.m))
                         else -> ItemView(row as Item, onHold)
                     }
                 }
@@ -491,10 +525,10 @@ private fun Messages(chat: ChatState, loaded: Boolean, modifier: Modifier, paddi
 
 /** What the agent is doing right now, Claude Code style: a turning star, a verb and the seconds so far. */
 @Composable
-private fun ActivityLine(latest: Item?, modifier: Modifier, trailing: @Composable () -> Unit = {}) {
+private fun ActivityLine(latest: Item?, since: Long, modifier: Modifier, trailing: @Composable () -> Unit = {}) {
     val glyphs = "·✢✳✶✻✽✻✶✳✢"
     var tick by remember { mutableStateOf(0) }
-    val start = remember { System.currentTimeMillis() }
+    val start = since.takeIf { it > 0 } ?: remember { System.currentTimeMillis() }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(120); tick++ } }
     val secs = (System.currentTimeMillis() - start) / 1000
     val cs = MaterialTheme.colorScheme
@@ -600,7 +634,7 @@ internal fun summary(steps: Steps): String {
  * thinking and how many tools ran; opening it shows each thought and tool on a thin timeline.
  */
 @Composable
-private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
+private fun StepsView(steps: Steps, live: Boolean, since: Long, modifier: Modifier) {
     var open by rememberSaveable(steps.key) { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val failed = steps.items.any { it is ToolItem && it.call.status == ToolStatus.FAILED }
@@ -610,7 +644,7 @@ private fun StepsView(steps: Steps, live: Boolean, modifier: Modifier) {
     }
     Column(modifier.fillMaxWidth().animateContentSize()) {
         Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }) {
-            if (live) ActivityLine(steps.items.last(), Modifier, chevron)
+            if (live) ActivityLine(steps.items.last(), since, Modifier, chevron)
             else Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     remember(steps) { summary(steps) },
@@ -691,6 +725,7 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
             // Links in the accent colour, so it's clear they open something.
             else -> Markdown(
                 rememberMarkdownState(item.text, retainState = true, immediate = true), modifier = side.fillMaxWidth().hold(item),
+                components = copyableCode,
                 typography = com.mikepenz.markdown.m3.markdownTypography(textLink = androidx.compose.ui.text.TextLinkStyles(
                     androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
                 )),
@@ -771,14 +806,15 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
 
 /** The end of a reply that edited files, like Claude Desktop's: each file with its counts, and the way to the diff. */
 @Composable
-private fun ChangesCard(c: Changes, onDiff: () -> Unit, modifier: Modifier) {
+private fun ChangesCard(c: Changes, onDiff: () -> Unit, onOpenFile: (String) -> Unit, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     androidx.compose.material3.OutlinedCard(modifier.fillMaxWidth()) {
         Text("Changed ${c.files.size} ${if (c.files.size == 1) "file" else "files"}", style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.padding(horizontal = Space.m, vertical = 10.dp))
         androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
         c.files.forEach { f ->
-            Row(Modifier.fillMaxWidth().clickable(onClick = onDiff).padding(horizontal = Space.m, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            // A file opens itself (the viewer shows its changes); "View changes" opens them all.
+            Row(Modifier.fillMaxWidth().clickable { onOpenFile(f.path) }.padding(horizontal = Space.m, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Icon(painterResource(if (f.created) Lucide.drawable.lucide_ic_file else Lucide.drawable.lucide_ic_code), null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
                 Text(f.path.substringAfterLast('/').substringAfterLast('\\'), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -810,7 +846,7 @@ private fun ChangeCounts(add: Int, del: Int, modifier: Modifier = Modifier) = Ro
 }
 
 /** Added lines' count, green whatever the chat's accent (Claude's orange would read as a warning). */
-private val DiffGreen = Color(0xFF4CAF50)
+internal val DiffGreen @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF4CAF50) else Color(0xFF2E7D32)
 
 @Composable
 private fun CodeBlock(text: String) {
@@ -852,9 +888,15 @@ private fun Composer(
     contextUse: Pair<Long, Long>? = null,
     onContext: (() -> Unit)? = null,
     onStop: () -> Unit,
+    /** The chat's unsent text, kept by the client so it survives leaving the chat. */
+    draft: String = "",
+    onDraft: (String) -> Unit = {},
+    /** `@` mentions: files in the session's folder matching what's typed after the @. */
+    findFiles: (suspend (String) -> List<String>)? = null,
     onSend: (String, List<Attachment>) -> Unit,
 ) {
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    LaunchedEffect(field.text) { onDraft(field.text) }
     var files by remember { mutableStateOf<List<Attachment>>(emptyList()) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -881,6 +923,16 @@ private fun Composer(
         if (!text.startsWith("/") || ' ' in text) emptyList()
         else commands.filter { it.name.startsWith(text.drop(1), ignoreCase = true) }.distinctBy { it.name }.take(6)
     }
+    // The word at the cursor, when it starts with @: a file to mention, like Claude Code's @-completion.
+    val mention = text.take(field.selection.start).let { b -> b.substring(maxOf(b.lastIndexOf(' '), b.lastIndexOf('\n')) + 1) }.takeIf { it.startsWith("@") }
+    var fileHits by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(mention) {
+        fileHits = emptyList()
+        val q = mention?.drop(1) ?: return@LaunchedEffect
+        val find = findFiles ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(200)
+        fileHits = runCatching { find(q) }.getOrDefault(emptyList())
+    }
     Column(
         Modifier.padding(bottom = Space.s).fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass()
             .border(if (plan && !shell) 1.5.dp else 1.dp, when { shell -> c.tertiary; plan -> PlanYellow; else -> c.outlineVariant.copy(alpha = 0.5f) }, RoundedCornerShape(28.dp)).padding(Space.s),
@@ -892,6 +944,23 @@ private fun Composer(
             icon = { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_right), null, Modifier.size(16.dp)) },
             modifier = Modifier.padding(horizontal = Space.s),
         )
+        if (mention != null && fileHits.isNotEmpty() && !recording) Column(Modifier.fillMaxWidth().padding(bottom = Space.xs)) {
+            fileHits.forEach { path ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                        val at = field.selection.start - mention.length
+                        val t = text.substring(0, at) + "@$path " + text.substring(field.selection.start)
+                        field = TextFieldValue(t, TextRange(at + path.length + 2))
+                    }.padding(horizontal = Space.m, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(Lucide.drawable.lucide_ic_file), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+                    Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Text(path.substringBeforeLast('/', ""), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1,
+                        overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f))
+                }
+            }
+        }
         if (matches.isNotEmpty() && !recording) CommandPalette(matches) { cmd ->
             val t = "/${cmd.name} "
             field = TextFieldValue(t, TextRange(t.length))
@@ -932,7 +1001,7 @@ private fun Composer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            IconButton(onClick = { pick.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { pick.launch(if (!shellPrefix) arrayOf("image/*") else arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_plus), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val agentChip = remember { MutableInteractionSource() }
@@ -962,7 +1031,7 @@ private fun Composer(
             Spacer(Modifier.weight(0.01f))
             onContext?.let { open ->
                 val f = contextUse?.let { (u, sz) -> (u.toFloat() / sz.coerceAtLeast(1)).coerceIn(0f, 1f) } ?: 0f
-                IconButton(onClick = open, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = open, modifier = Modifier.semantics { contentDescription = "Context ${(f * 100).toInt()}% used" }) {
                     androidx.compose.material3.CircularProgressIndicator(
                         progress = { f }, Modifier.size(16.dp), strokeWidth = 2.5.dp,
                         color = when { f > 0.85f -> c.error; f > 0.6f -> PlanYellow; else -> c.primary },
@@ -980,7 +1049,7 @@ private fun Composer(
                         .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Tell the agent what to do"))
                 }
-            }, modifier = Modifier.size(36.dp)) {
+            }) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_mic), "Speak", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val source = remember { MutableInteractionSource() }
@@ -1082,7 +1151,8 @@ private fun Confirm(title: String, text: String, action: String, onDismiss: () -
 )
 
 /** Plan mode wears the TUI's yellow (Nord aurora yellow), so it is obvious nothing will be edited. */
-internal val PlanYellow = Color(0xFFEBCB8B)
+/** Plan mode's amber: Nord's yellow on dark, a deeper one that still reads on the light theme. */
+internal val PlanYellow @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFEBCB8B) else Color(0xFF8A6100)
 private val ClaudeOrange = Color(0xFFD97757)
 
 /** How full the context is and the account's usage limits, like Claude Code Desktop's context panel, with its actions. */

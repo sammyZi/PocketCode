@@ -67,7 +67,8 @@ fun BrowserScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         runCatching { servers = client.previewServers(dir) }
         servers.firstOrNull()?.let { address = it.second; web?.loadUrl(it.second) }
     }
-    BackHandler(web?.canGoBack() == true) { web?.goBack() }
+    // Asked at the time of the press: the page's history changes without the screen recomposing.
+    BackHandler { if (web?.canGoBack() == true) web?.goBack() else onBack() }
     DisposableEffect(Unit) { onDispose { web?.destroy() } }
 
     fun go(to: String) {

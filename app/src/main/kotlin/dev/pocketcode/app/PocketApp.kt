@@ -22,6 +22,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class PocketApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -67,19 +71,31 @@ class PocketApp : Application() {
         val sid = e.sessionId ?: return
         if ("${c.server.id}/$sid" in muted) return
         val title = c.sessions.value.firstOrNull { it.id == sid }?.title?.ifBlank { null } ?: "Session"
+        val inFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val looking = inFront && visibleSession == sid
         val (channel, head, body) = when (e.type) {
             EventType.APPROVAL_REQUESTED -> e.payload<ApprovalRequested>().let { Triple(CH_APPROVALS, "${it.title} · $title", it.detail) }
+            // Answered on the computer or another phone: the notification has nothing left to ask.
+            EventType.APPROVAL_RESOLVED -> { runCatching { NotificationManagerCompat.from(this).cancel(sid.hashCode()) }; return }
             EventType.SESSION_STATUS -> {
                 val busy = e.payload<SessionStatus>().busy
                 val finished = wasBusy.put(sid, busy) == true && !busy
                 if (!finished) return
+                // Finished while you weren't looking: it shows as unread in the list, like a new message.
+                if (!looking) scope.launch { store.mark("unread", "${c.server.id}/$sid", true) }
                 Triple(CH_ACTIVITY, "Agent finished", title)
+            }
+            // Plan approval and Claude's questions come as questions; they wait for you like an approval does.
+            EventType.OC_EVENT -> {
+                if (e.data["type"]?.jsonPrimitive?.content != "question.asked") return
+                val q = e.data["properties"]?.jsonObject?.get("questions")?.jsonArray?.firstOrNull()?.jsonObject
+                Triple(CH_APPROVALS, "${q?.get("header")?.jsonPrimitive?.contentOrNull ?: "Claude is asking"} · $title",
+                    q?.get("question")?.jsonPrimitive?.contentOrNull?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim('#', '*', ' ') ?: "Waiting for your answer")
             }
             EventType.ERROR -> Triple(CH_ACTIVITY, "Agent error · $title", e.payload<ErrorData>().message)
             else -> return
         }
-        val inFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-        if (inFront && visibleSession == sid) return
+        if (looking) return
         val open = PendingIntent.getActivity(
             this,
             sid.hashCode(),

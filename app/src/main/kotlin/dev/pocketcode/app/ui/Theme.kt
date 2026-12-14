@@ -62,8 +62,9 @@ private val NordLight = lightColorScheme(
     surfaceDim = Color(0xFFECEFF4),
     surfaceBright = Color(0xFFECEFF4),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFECEFF4),
-    surfaceContainer = Color(0xFFE5E9F0),
+    // A step off the #ECEFF4 background, so cards and tool rows show on the light theme.
+    surfaceContainerLow = Color(0xFFE5E9F0),
+    surfaceContainer = Color(0xFFDFE4EC),
     surfaceContainerHigh = Color(0xFFD8DEE9),
     surfaceContainerHighest = Color(0xFFCFD6E3),
 )

@@ -72,6 +72,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
     val folder = if (git) client.info?.defaultDirectory else client.dirOf(sessionId)
     val scope = rememberCoroutineScope()
@@ -101,11 +102,15 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
-            error?.let { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) }
-            if (diff.isEmpty() && error == null && working != null) {
-                Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Committing (and pushing) can take a while: a bar under the title until it's done.
+            if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            when {
+                diff.isEmpty() && error == null && working == null -> androidx.compose.material3.CircularProgressIndicator(Modifier.padding(Space.l))
+                diff.isEmpty() && error == null ->
+                    Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                error?.let { item { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) } }
                 items(diff, key = { it.path }) { FileCard(it, expandedByDefault = diff.size == 1) }
             }
         }
@@ -113,6 +118,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     if (committing) CommitDialog(diff.size, suggest = { client.oc("vcs/commit-message", HttpMethod.Post, buildJsonObject { }, folder).jsonObject.str("message").orEmpty() },
         onDismiss = { committing = false }) { message, push ->
         committing = false
+        busy = true; error = null
         scope.launch {
             runCatching {
                 val r = client.oc("vcs/commit", HttpMethod.Post, buildJsonObject { put("message", message); put("push", push) }, folder).jsonObject
@@ -124,6 +130,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
                 working = emptyList()
                 runCatching { if (git) load() else working = fetch("session/$sessionId/diff", folder) }
             }.onFailure { error = it.message }
+            busy = false
         }
     }
     done?.let { msg ->

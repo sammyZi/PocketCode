@@ -5,7 +5,9 @@ import kotlinx.serialization.Serializable
 // OpenCode's own shapes (1.19.6 OpenAPI), only the fields the app reads. Reached through the bridge's /oc passthrough.
 
 @Serializable data class QuestionOption(val label: String, val description: String = "")
-@Serializable data class QuestionInfo(val question: String, val header: String = "", val options: List<QuestionOption> = emptyList(), val multiple: Boolean = false, val custom: Boolean = true)
+@Serializable data class QuestionInfo(val question: String, val header: String = "", val options: List<QuestionOption> = emptyList(), val multiple: Boolean = false, val custom: Boolean = true,
+    /** Claude's plan, waiting to be approved: markdown, and "not yet" means keep planning. */
+    val plan: Boolean = false)
 /** The agent asking the user something (the `question` tool). Answered with one list of labels per question. */
 @Serializable data class Question(val id: String, val sessionID: String, val questions: List<QuestionInfo>, val fields: List<FormField> = emptyList())
 /** OpenCode 2.x asks with forms: each question's field key, type, and option label -> value, to build the answer. */

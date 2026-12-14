@@ -80,6 +80,7 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<Map<String, JsonElement?>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var provider by remember { mutableStateOf<Pair<String, String>?>(null) }
     var addMcp by remember { mutableStateOf(false) }
     var mcpAuth by remember { mutableStateOf<String?>(null) }
@@ -94,7 +95,7 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         val routes = listOf("global/health", "path", "provider", "mcp", "lsp", "formatter", "skill", "project", "experimental/worktree", "vcs")
         data = routes.map { r -> r to async { runCatching { client.oc(r, directory = dir) }.getOrNull() } }.associate { (r, d) -> r to d.await() }
     }
-    fun act(block: suspend () -> Unit) = scope.launch { runCatching { block(); load() }.onFailure { error = it.message } }
+    fun act(block: suspend () -> Unit) = scope.launch { error = null; notice = null; runCatching { block(); load() }.onFailure { error = it.message } }
     fun startIn(directory: String) = scope.launch { runCatching { onSession(client.create(null, directory).id) }.onFailure { error = it.message } }
     LaunchedEffect(Unit) { load() }
 
@@ -177,6 +178,7 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.l)) {
                 error?.let { item { Text(it, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error) } }
+                notice?.let { item { Text(it, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.primary) } }
                 if (data.isEmpty()) item { Text("Loading…", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 sections.forEach { (title, rows) ->
                     item(key = "h-$title") {
@@ -228,7 +230,7 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
             act {
                 val r = client.oc("global/upgrade", HttpMethod.Post, buildJsonObject { put("target", target.trim().removePrefix("v")) }, dir, waitMs = 10 * 60_000L)
                 check(r.str("success") == "true") { r.str("error") ?: "Upgrade failed" }
-                error = "Upgraded to v${r.str("version")}. Restart the bridge to use it."
+                notice = "Upgraded to v${r.str("version")}. Restart the bridge to use it."
             }
         }
         if (v.isEmpty()) PromptDialog("Upgrade OpenCode", "Version, like 1.20.0", "Upgrade", onDismiss = { upgradeTo = null }, onOk = run)

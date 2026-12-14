@@ -179,6 +179,8 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     val models = MutableStateFlow<List<ModelInfo>>(emptyList())
     // ponytail: per-session model choice lives in memory; persist it when people ask for it to survive restarts.
     val modelChoice = MutableStateFlow<Map<String, ModelRef>>(emptyMap())
+    /** What's typed in each chat's box and not sent yet: kept while you look elsewhere. */
+    val drafts = MutableStateFlow<Map<String, String>>(emptyMap())
     val agentChoice = MutableStateFlow<Map<String, String>>(emptyMap())
     val commands = MutableStateFlow<List<OcCommand>>(emptyList())
     val agents = MutableStateFlow<List<OcAgent>>(emptyList())
@@ -651,7 +653,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     /** Claude Code: stops a background task, leaving the turn running. */
     suspend fun stopTask(sessionId: String, task: String) {
-        http.post(server.url + "/sessions/$sessionId/tasks/${java.net.URLEncoder.encode(task, Charsets.UTF_8)}/stop") { auth() }
+        http.post(server.url + "/sessions/$sessionId/tasks/${java.net.URLEncoder.encode(task, Charsets.UTF_8)}/stop") { auth() }.ok()
     }
 
     /** Claude Code: the account's usage limits, as the bridge's adapter reports them. */
@@ -751,7 +753,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             })
             return
         }
-        send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files))))
+        // Not sent (the connection dropped): take back the optimistic copy, or the chat would wait forever.
+        runCatching { send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files)))) }
+            .onFailure { e -> chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withoutLocal()) }; throw e }
     }
 
     /** Claude Code sessions (through the bridge): switch the permission mode. */

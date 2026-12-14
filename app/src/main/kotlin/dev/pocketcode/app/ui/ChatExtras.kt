@@ -1,6 +1,9 @@
 package dev.pocketcode.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -49,12 +52,28 @@ import dev.pocketcode.app.Todo
 fun QuestionCard(q: Question, online: Boolean, onAnswer: (List<List<String>>?) -> Unit) {
     val picked = remember(q.id) { q.questions.map { mutableStateListOf<String>() } }
     val typed = remember(q.id) { q.questions.map { mutableStateOf("") } }
+    val quick = q.questions.size == 1 && q.questions[0].let { !it.multiple && !it.custom && it.options.isNotEmpty() }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             q.questions.forEachIndexed { i, info ->
                 if (info.header.isNotBlank()) Text(info.header.uppercase(), fontFamily = Mono, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(info.question, style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                // A plan is markdown and can be long: formatted, in its own scrolling box, so the composer stays in view.
+                if (info.plan || info.question.length > 200) androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    com.mikepenz.markdown.m3.Markdown(info.question, modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(Space.m))
+                } else Text(info.question, style = MaterialTheme.typography.titleMedium)
+                // One question, one choice, nothing to type: each option answers on its own tap.
+                if (quick) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    info.options.forEachIndexed { n, o ->
+                        val label = @Composable { Column(Modifier.padding(vertical = 2.dp)) {
+                            Text(o.label)
+                            if (o.description.isNotBlank()) Text(o.description, style = MaterialTheme.typography.bodySmall)
+                        } }
+                        if (n == 0) Button(enabled = online, onClick = { onAnswer(listOf(listOf(o.label))) }, modifier = Modifier.fillMaxWidth()) { label() }
+                        else androidx.compose.material3.OutlinedButton(enabled = online, onClick = { onAnswer(listOf(listOf(o.label))) }, modifier = Modifier.fillMaxWidth()) { label() }
+                    }
+                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     info.options.forEach { o ->
                         val on = o.label in picked[i]
                         FilterChip(
@@ -67,7 +86,7 @@ fun QuestionCard(q: Question, online: Boolean, onAnswer: (List<List<String>>?) -
                         )
                     }
                 }
-                info.options.firstOrNull { it.label in picked[i] && it.description.isNotBlank() }?.let {
+                if (!quick) info.options.firstOrNull { it.label in picked[i] && it.description.isNotBlank() }?.let {
                     Text(it.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (info.custom) {
@@ -76,8 +95,8 @@ fun QuestionCard(q: Question, online: Boolean, onAnswer: (List<List<String>>?) -
             }
             val answers = q.questions.indices.map { i -> picked[i].toList() + listOfNotNull(typed[i].value.trim().ifBlank { null }) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End)) {
-                TextButton(enabled = online, onClick = { onAnswer(null) }) { Text("Dismiss") }
-                Button(enabled = online && answers.all { it.isNotEmpty() }, onClick = { onAnswer(answers) }) { Text("Answer") }
+                TextButton(enabled = online, onClick = { onAnswer(null) }) { Text(if (q.questions.any { it.plan }) "Keep planning" else "Dismiss") }
+                if (!quick) Button(enabled = online && answers.all { it.isNotEmpty() }, onClick = { onAnswer(answers) }) { Text("Answer") }
             }
         }
     }

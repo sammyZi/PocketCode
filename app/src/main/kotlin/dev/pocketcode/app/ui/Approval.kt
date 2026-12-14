@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,7 +62,15 @@ fun ApprovalCard(a: ApprovalRequested, online: Boolean, bridgeName: String, onDe
         Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Text(riskLabel(a.risk).uppercase(), style = MaterialTheme.typography.labelMedium, color = if (destructive) onContainer else MaterialTheme.colorScheme.primary)
             Text(a.title, style = MaterialTheme.typography.titleMedium)
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.small) {
+            // An edit: its change, red and green, before it's allowed.
+            if (a.patch != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.small) {
+                val lines = remember(a.patch) { dev.pocketcode.app.parseDiff(a.patch!!) }
+                Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                    Text(a.detail, fontFamily = Mono, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Space.m, vertical = 4.dp))
+                    lines.forEach { DiffRow(it) }
+                }
+            } else Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.small) {
                 SelectionContainer {
                     Text(
                         a.detail,
@@ -76,7 +85,8 @@ fun ApprovalCard(a: ApprovalRequested, online: Boolean, bridgeName: String, onDe
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 TextButton(enabled = online, onClick = { onDecide(Decision.REJECT) }) { Text("Deny") }
-                if (!destructive) {
+                // Only when Claude offers it: otherwise the bridge would quietly allow just once.
+                if (!destructive && Decision.ALWAYS in a.options) {
                     OutlinedButton(enabled = online, onClick = { if (a.risk == Risk.READ) onDecide(Decision.ALWAYS) else confirm = Decision.ALWAYS }) { Text("Always allow") }
                 }
                 when (a.risk) {

@@ -548,6 +548,7 @@ class ClaudeCode(
                         add(buildJsonObject {
                             put("question", plan ?: call?.str("title") ?: "Continue?")
                             put("header", call?.str("title") ?: "Ready to code?")
+                            put("plan", plan != null)
                             putJsonArray("options") { names.forEach { n -> add(buildJsonObject { put("label", n) }) } }
                             put("custom", false)
                         })
@@ -558,7 +559,14 @@ class ClaudeCode(
         val approvalId = "claude-${(rpcId as? JsonPrimitive)?.contentOrNull}-${System.nanoTime()}"
         val shown = listOfNotNull(Decision.ONCE, Decision.ALWAYS.takeIf { "allow_always" in kinds }, Decision.REJECT)
         asks[approvalId] = Ask(sid, rpcId, options)
-        val d = Draft(sid, EventType.APPROVAL_REQUESTED, toData(ApprovalRequested(approvalId, kind, title, detail, classifyRisk(kind, detail), call?.str("title"), shown)))
+        // An edit shows its change: ACP's diff content, else the edit tool's own input.
+        val toolName = call?.obj("_meta")?.obj("claudeCode")?.str("toolName") ?: when {
+            input?.containsKey("edits") == true -> "MultiEdit"; input?.containsKey("old_string") == true -> "Edit"; input?.containsKey("content") == true -> "Write"; else -> null
+        }
+        val patch = (call?.get("content") as? JsonArray)?.mapNotNull { c -> (c as? JsonObject)?.takeIf { it.str("type") == "diff" } }
+            ?.mapNotNull { d -> Local.patch(d.str("oldText").orEmpty(), d.str("newText").orEmpty())?.let { Local.header(d.str("path"), d.str("oldText") == null) + it } }
+            ?.joinToString("")?.ifEmpty { null } ?: toolName?.let { Local.patchOf(it, input) }
+        val d = Draft(sid, EventType.APPROVAL_REQUESTED, toData(ApprovalRequested(approvalId, kind, title, detail, classifyRisk(kind, detail), call?.str("title"), shown, patch)))
         publish(sid, d, "ask:$approvalId")
     }
 

@@ -61,6 +61,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import com.composables.icons.lucide.R as Lucide
 import androidx.compose.ui.platform.LocalContext
@@ -130,11 +131,24 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     fun act(block: suspend () -> Unit) = scope.launch { runCatching { block() }.onFailure { snack.showSnackbar(it.message ?: "Something went wrong") } }
     // No fetch here: the list comes from the phone's cache at launch, and each connection refreshes it when it comes up.
 
+    // Search, like Claude Desktop's sidebar: titles and folders.
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    if (serverId == null) {
+                    if (searching) {
+                        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                        androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+                        androidx.compose.foundation.text.BasicTextField(
+                            query, { query = it }, singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search sessions", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); inner() } },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        )
+                    } else if (serverId == null) {
                         Text("Sessions")
                     } else {
                         val c = clients.first()
@@ -146,6 +160,11 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     }
                 },
                 navigationIcon = { if (serverId != null) IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                actions = {
+                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                        Icon(painterResource(if (searching) Lucide.drawable.lucide_ic_x else Lucide.drawable.lucide_ic_search), if (searching) "Close search" else "Search sessions")
+                    }
+                },
             )
         },
         floatingActionButton = {
@@ -205,8 +224,13 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             apps.forEach { a -> AppChip(a.label, a, filter == a.id) { scope.launch { app.store.setAppFilter(a.id) } } }
                         }
                     }
-                    val shown = if (filter == "all" || apps.none { it.id == filter }) rows else rows.filter { it.session.agent == filter }
-                    if (shown.isEmpty() && rows.isNotEmpty()) item(key = "none") {
+                    val byApp = if (filter == "all" || apps.none { it.id == filter }) rows else rows.filter { it.session.agent == filter }
+                    val q = query.trim()
+                    val shown = if (q.isEmpty()) byApp else byApp.filter { it.session.title.contains(q, true) || it.session.directory.contains(q, true) }
+                    if (q.isNotEmpty() && shown.isEmpty()) item(key = "nomatch") {
+                        Text("No sessions match “$q”.", Modifier.padding(Space.l), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (q.isEmpty() && shown.isEmpty() && rows.isNotEmpty()) item(key = "none") {
                         Text(
                             "No ${CodingApp.of(filter).label} sessions yet.", Modifier.padding(Space.l),
                             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -274,7 +298,8 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     }
 
     if (creating) {
-        NewSessionDialog(clients, filter, onDismiss = { creating = false }) { c, title, dir, agent, worktree ->
+        NewSessionDialog(clients, filter, rows.map { projectOf(it.session.directory) }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }.map { it.key }.take(12), onDismiss = { creating = false }) { c, title, dir, agent, worktree ->
             creating = false
             act { onOpen(c.server.id, c.create(title, dir, agent, worktree).id) }
         }
@@ -388,7 +413,7 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
     var export by remember { mutableStateOf(false) }
     val s = r.session
     val busy = r.chat?.busy == true
-    val pending = r.chat?.approvals?.size ?: 0
+    val pending = (r.chat?.approvals?.size ?: 0) + (r.chat?.questions?.size ?: 0)
     val time = DateUtils.getRelativeTimeSpanString(s.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
     val folder = s.directory.substringAfterLast('\\').substringAfterLast('/')
     val cs = MaterialTheme.colorScheme
@@ -490,7 +515,7 @@ private fun markdown(title: String, chat: ChatState): String = buildString {
 private fun fileName(title: String) = title.ifBlank { "session" }.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().take(60).ifBlank { "session" }
 
 @Composable
-private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?, Boolean) -> Unit) {
+private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, folders: List<String>, onDismiss: () -> Unit, onCreate: (BridgeClient, String, String, String?, Boolean) -> Unit) {
     var worktree by remember { mutableStateOf(false) }
     var client by remember { mutableStateOf(clients.firstOrNull { filter in it.apps } ?: clients.first()) }
     var agent by remember(client) { mutableStateOf(filter.takeIf { it in client.apps } ?: client.apps.first()) }
@@ -523,6 +548,12 @@ private fun NewSessionDialog(clients: List<BridgeClient>, filter: String, onDism
                 }
                 OutlinedTextField(title, { title = it }, label = { Text("Title (optional)") }, singleLine = true)
                 OutlinedTextField(dir, { dir = it }, label = { Text("Folder on the computer") }, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono))
+                // Folders you already work in, most used first: no typing a Windows path on a phone keyboard.
+                if (folders.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    folders.forEach { f ->
+                        androidx.compose.material3.FilterChip(dir == f, { dir = f }, label = { Text(f.substringAfterLast('/').substringAfterLast('\\'), maxLines = 1) })
+                    }
+                }
                 // Like Claude Code: the session gets its own branch and copy of the files, so parallel sessions don't collide.
                 if (!client.server.direct) Row(Modifier.fillMaxWidth().clickable { worktree = !worktree }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

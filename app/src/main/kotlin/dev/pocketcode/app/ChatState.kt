@@ -47,6 +47,8 @@ data class ChatState(
     val suggestion: String? = null,
     /** Claude Code's background tasks in this session. */
     val tasks: List<BgTask> = emptyList(),
+    /** When the current turn started, for the activity line's seconds (one count per turn, like Claude Code). */
+    val busySince: Long = 0,
 )
 
 fun ChatState.reduce(e: Event): ChatState = when (e.type) {
@@ -63,11 +65,12 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
         val withUsage = copy(usage = usage)
         if (f.error != null) withUsage.upsert(NoticeItem("final-${f.messageId}", f.error!!)) else withUsage
     }
-    EventType.SESSION_STATUS -> copy(busy = e.payload<SessionStatus>().busy)
+    EventType.SESSION_STATUS -> e.payload<SessionStatus>().busy.let { b -> copy(busy = b, busySince = if (b && !busy) System.currentTimeMillis() else busySince) }
     EventType.APPROVAL_REQUESTED -> e.payload<ApprovalRequested>().let { a -> copy(approvals = approvals.filterNot { it.approvalId == a.approvalId } + a) }
     EventType.APPROVAL_RESOLVED -> e.payload<ApprovalResolved>().let { r -> copy(approvals = approvals.filterNot { it.approvalId == r.approvalId }) }
     EventType.DIFF_UPDATED -> copy(diff = e.payload<DiffUpdated>().files)
-    EventType.ERROR -> upsert(NoticeItem("error-${e.id}-${e.ts}", e.payload<ErrorData>().message))
+    // An error ends what was going on (a prompt the computer refused): not busy, no prompt left waiting for its echo.
+    EventType.ERROR -> withoutLocal().upsert(NoticeItem("error-${e.id}-${e.ts}", e.payload<ErrorData>().message))
     EventType.OC_EVENT -> {
         val p = e.data["properties"]?.jsonObject ?: JsonObject(emptyMap())
         when (e.data["type"]?.jsonPrimitive?.content) {
@@ -89,7 +92,11 @@ fun ChatState.reduce(e: Event): ChatState = when (e.type) {
     else -> this
 }
 
-fun ChatState.withLocalPrompt(text: String) = copy(items = items + TextItem("local-${System.nanoTime()}", "user", text, local = true), busy = true)
+/** Prompts still waiting for their echo, taken back, and not busy: the prompt didn't go through. */
+fun ChatState.withoutLocal() = copy(items = items.filterNot { it is TextItem && it.local }, busy = false)
+
+fun ChatState.withLocalPrompt(text: String) = copy(items = items + TextItem("local-${System.nanoTime()}", "user", text, local = true), busy = true,
+    busySince = if (busy) busySince else System.currentTimeMillis())
 
 /** Removes the optimistic copy of a prompt once the agent echoes it back. */
 private fun ChatState.dropLocal(text: String): ChatState {

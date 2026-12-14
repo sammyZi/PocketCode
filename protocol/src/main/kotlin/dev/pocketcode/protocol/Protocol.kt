@@ -94,6 +94,8 @@ data class ApprovalRequested(
     val risk: Risk,
     val toolName: String? = null,
     val options: List<String> = listOf(Decision.ONCE, Decision.ALWAYS, Decision.REJECT),
+    /** For a file edit: the change, as a unified diff, so it's seen before it's allowed. */
+    val patch: String? = null,
 )
 
 @Serializable
