@@ -85,7 +85,7 @@ private data class Row(val client: BridgeClient, val session: SessionInfo, val c
 }
 
 /** What the phone marks on a session (pinned, unread, muted), shown on its row. */
-private data class Marks(val pinned: Boolean, val unread: Boolean, val muted: Boolean)
+private data class Marks(val pinned: Boolean, val unread: Boolean, val muted: Boolean, val archived: Boolean = false)
 
 /** Sessions of one bridge ([serverId]) or, as the home tab, of every paired bridge (null). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,6 +97,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     val pinned by app.store.marks("pinned").collectAsState(emptySet())
     val unread by app.store.marks("unread").collectAsState(emptySet())
     val muted by app.store.marks("muted").collectAsState(emptySet())
+    // Archived sessions leave the list for a section at the bottom; nothing on the computer changes.
+    val archived by app.store.marks("archived").collectAsState(emptySet())
+    var showArchived by remember { mutableStateOf(false) }
     val filter by app.store.appFilter.collectAsState("all")
     val collapsed by app.store.marks("collapsed").collectAsState(emptySet())
     // Project folders start folded; the ones you open stay open (kept on the phone).
@@ -249,7 +252,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                         fun mark(kind: String, on: Boolean) = scope.launch { app.store.mark(kind, k, on) }
                         SessionRow(
                             r,
-                            Marks(k in pinned, k in unread, k in muted),
+                            Marks(k in pinned, k in unread, k in muted, k in archived),
                             showBridge = serverId == null && clients.map { it.server.name }.distinct().size > 1,
                             showApp = filter == "all" && apps.size > 1,
                             showFolder = showFolder,
@@ -274,6 +277,14 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                                 }
                                 "unread" -> mark("unread", k !in unread)
                                 "mute" -> mark("muted", k !in muted)
+                                "archive" -> { mark("archived", k !in archived); if (k !in archived) mark("pinned", false) }
+                                "resume" -> {
+                                    // Claude Code's session id is this one: the same conversation carries on in a terminal.
+                                    val cmd = "cd \"${r.session.directory}\" && claude --resume $id"
+                                    val cb = context.getSystemService(android.content.ClipboardManager::class.java)
+                                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Resume command", cmd))
+                                    act { snack.showSnackbar("Copied. Paste it in a terminal on ${r.client.server.name} to carry on there.") }
+                                }
                                 "compact" -> act { r.client.compact(id); snack.showSnackbar("Compacting “${r.session.title}”") }
                                 "fork" -> act { onOpen(r.client.server.id, r.client.fork(id)) }
                                 "json" -> act { exporting = r.client.exportJson(id); saveJson.launch("${fileName(r.session.title)}.json") }
@@ -288,12 +299,14 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             }
                         }
                     }
-                    val pinnedRows = shown.filter { it.key in pinned }
+                    val archivedRows = shown.filter { it.key in archived }
+                    val live = shown.filterNot { it.key in archived }
+                    val pinnedRows = live.filter { it.key in pinned }
                     if (pinnedRows.isNotEmpty()) {
                         item(key = "h:pinned") { FolderHeader("Pinned", pinnedRows.size, open = "pinned" !in collapsed, pin = true, modifier = Modifier.animateItem()) { scope.launch { app.store.mark("collapsed", "pinned", "pinned" !in collapsed) } } }
                         if ("pinned" !in collapsed) row(pinnedRows, showFolder = true)
                     }
-                    shown.filterNot { it.key in pinned }.groupBy { folderKey(it.session.directory) }.entries
+                    live.filterNot { it.key in pinned }.groupBy { folderKey(it.session.directory) }.entries
                         .sortedByDescending { e -> e.value.maxOf { it.session.updatedAt } }
                         .forEach { (key, list) ->
                             val path = projectOf(list.first().session.directory)
@@ -308,6 +321,12 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             }
                             if (open) row(list, showFolder = false)
                         }
+                    if (archivedRows.isNotEmpty()) {
+                        item(key = "h:archived") {
+                            FolderHeader("Archived", archivedRows.size, open = showArchived || q.isNotEmpty(), modifier = Modifier.animateItem()) { showArchived = !showArchived }
+                        }
+                        if (showArchived || q.isNotEmpty()) row(archivedRows, showFolder = true)
+                    }
                 }
             }
         }
@@ -497,6 +516,8 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                         item("Copy session ID", Lucide.drawable.lucide_ic_copy, "copy")
                         item(if (marks.unread) "Mark as read" else "Mark as unread", if (marks.unread) Lucide.drawable.lucide_ic_mail_open else Lucide.drawable.lucide_ic_mail, "unread")
                         item(if (marks.muted) "Unmute" else "Mute", if (marks.muted) Lucide.drawable.lucide_ic_bell else Lucide.drawable.lucide_ic_bell_off, "mute")
+                        item(if (marks.archived) "Unarchive" else "Archive", if (marks.archived) Lucide.drawable.lucide_ic_archive_restore else Lucide.drawable.lucide_ic_archive, "archive")
+                        if (r.session.agent == "claude") item("Continue on computer", Lucide.drawable.lucide_ic_square_terminal, "resume")
                         HorizontalDivider()
                         // Compact and fork are OpenCode's; JSON, media and info need OpenCode 2 paired directly.
                         val oc = r.session.agent != "claude"

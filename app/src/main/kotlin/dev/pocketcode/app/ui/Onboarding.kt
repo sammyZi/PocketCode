@@ -66,6 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -110,13 +115,14 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val pager = rememberPagerState { pages.size }
     val last = pager.currentPage == pages.lastIndex
 
-    CompositionLocalProvider(LocalDark provides (MaterialTheme.colorScheme.background.luminance() < 0.5f)) { Pages(pager, last, onDone) }
+    // Always light ink: the pages sit on a dark, grainy gradient whatever the app's theme.
+    CompositionLocalProvider(LocalDark provides true) { Pages(pager, last, onDone) }
 }
 
 @Composable
 private fun Pages(pager: PagerState, last: Boolean, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
-    Box(Modifier.fillMaxSize().background(Paper)) {
+    Box(Modifier.fillMaxSize().drawBehind { grainyGradient() }) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.s, top = Space.s), verticalAlignment = Alignment.CenterVertically) {
                 Progress(pager, Modifier.weight(1f))
@@ -179,6 +185,21 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
         Text(p.body, style = MaterialTheme.typography.bodyLarge, color = Muted, modifier = Modifier.widthIn(max = 480.dp))
         Spacer(Modifier.height(36.dp))
     }
+}
+
+/** Fine random speckle, tiled over the gradient like paint grain. */
+private val grain: androidx.compose.ui.graphics.ImageBitmap by lazy {
+    val n = 256
+    val rnd = java.util.Random(7)
+    val px = IntArray(n * n) { val v = rnd.nextInt(256); (rnd.nextInt(14, 52) shl 24) or (v shl 16) or (v shl 8) or v }
+    android.graphics.Bitmap.createBitmap(px, n, n, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+/** Blue into teal across the top, sinking into black lower down, with grain over all of it. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.grainyGradient() {
+    drawRect(Brush.linearGradient(listOf(Color(0xFF2D55C2), Color(0xFF2A8FC0), Color(0xFF2BB0B2)), Offset.Zero, Offset(size.width, size.height * 0.35f)))
+    drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.15f), 0.4f to Color.Black.copy(alpha = 0.7f), 0.7f to Color.Black, 1f to Color.Black))
+    drawRect(ShaderBrush(ImageShader(grain, TileMode.Repeated, TileMode.Repeated)))
 }
 
 /** The doodle in two tinted layers over a soft blob; the accent drifts a little against the ink so it feels alive. */
