@@ -10,9 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Copy
 
 // Its own file: the markdown library's classes are built for a newer Java than the unit tests run on, so they stay out
 // of ChatScreen's compiled class that the tests load.
@@ -36,7 +37,7 @@ private fun CopyableCode(m: com.mikepenz.markdown.compose.components.MarkdownCom
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
             },
             modifier = Modifier.align(Alignment.TopEnd),
-        ) { Icon(painterResource(Lucide.drawable.lucide_ic_copy), "Copy code", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        ) { Icon(rememberVectorPainter(Lucide.Copy), "Copy code", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 

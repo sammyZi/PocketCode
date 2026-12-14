@@ -35,11 +35,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Circle
+import com.composables.icons.lucide.CircleCheck
+import com.composables.icons.lucide.CircleDot
+import com.composables.icons.lucide.CircleStop
+import com.composables.icons.lucide.CircleX
 import dev.pocketcode.app.BgTask
 import dev.pocketcode.app.OcCommand
 import dev.pocketcode.app.OcSession
@@ -133,10 +139,10 @@ fun TaskSheet(tasks: List<BgTask>, onStop: (BgTask) -> Unit, onDismiss: () -> Un
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                 leadingContent = {
                     if (running) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(painterResource(when (t.state) {
-                        "completed" -> Lucide.drawable.lucide_ic_circle_check
-                        "failed" -> Lucide.drawable.lucide_ic_circle_x
-                        else -> Lucide.drawable.lucide_ic_circle_stop
+                    else Icon(rememberVectorPainter(when (t.state) {
+                        "completed" -> Lucide.CircleCheck
+                        "failed" -> Lucide.CircleX
+                        else -> Lucide.CircleStop
                     }), null, tint = if (t.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 },
                 headlineContent = { Text(t.description ?: t.name ?: "Task", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
@@ -162,12 +168,12 @@ fun TodoSheet(todos: List<Todo>, onDismiss: () -> Unit) = ModalBottomSheet(onDis
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                 leadingContent = {
                     Icon(
-                        painterResource(
+                        rememberVectorPainter(
                             when (t.status) {
-                                "completed" -> Lucide.drawable.lucide_ic_circle_check
-                                "in_progress" -> Lucide.drawable.lucide_ic_circle_dot
-                                "cancelled" -> Lucide.drawable.lucide_ic_circle_x
-                                else -> Lucide.drawable.lucide_ic_circle
+                                "completed" -> Lucide.CircleCheck
+                                "in_progress" -> Lucide.CircleDot
+                                "cancelled" -> Lucide.CircleX
+                                else -> Lucide.Circle
                             },
                         ),
                         t.status, Modifier.size(20.dp),
@@ -194,7 +200,7 @@ fun ChildrenSheet(children: List<OcSession>?, onDismiss: () -> Unit, onOpen: (St
             ListItem(
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                 headlineContent = { Text(s.title.ifBlank { s.id }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                trailingContent = { Icon(painterResource(Lucide.drawable.lucide_ic_chevron_right), null) },
+                trailingContent = { Icon(rememberVectorPainter(Lucide.ChevronRight), null) },
                 modifier = Modifier.clickable { onOpen(s.id) },
             )
         }

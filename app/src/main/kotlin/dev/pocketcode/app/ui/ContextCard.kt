@@ -31,11 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronRight
 
 /** Claude Code's `/context` reply, read into its parts: totals, the categories, and the lists under them. */
 internal data class ContextReport(
@@ -165,7 +167,7 @@ private fun ContextSection(title: String, rows: List<Row3>) {
             val total = rows.sumOf { tokenCount(it.tokens) }
             if (total > 0) Text(if (total >= 1000) "%.1fk".format(total / 1000) else "${total.toInt()}", style = MaterialTheme.typography.labelMedium,
                 fontFamily = Mono, color = cs.onSurfaceVariant)
-            Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_down else Lucide.drawable.lucide_ic_chevron_right), if (open) "Hide" else "Show",
+            Icon(rememberVectorPainter(if (open) Lucide.ChevronDown else Lucide.ChevronRight), if (open) "Hide" else "Show",
                 Modifier.padding(start = 6.dp).size(16.dp), tint = cs.onSurfaceVariant)
         }
         if (open) rows.sortedByDescending { tokenCount(it.tokens) }.forEach { row ->

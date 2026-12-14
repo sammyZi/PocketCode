@@ -52,13 +52,24 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.BatteryCharging
+import com.composables.icons.lucide.Bell
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.CodeXml
+import com.composables.icons.lucide.ExternalLink
+import com.composables.icons.lucide.Info
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.Paintbrush
+import com.composables.icons.lucide.RotateCcw
+import com.composables.icons.lucide.ShieldCheck
 import dev.pocketcode.app.Prefs
 import dev.pocketcode.app.ThemeMode
 import dev.pocketcode.app.app
@@ -104,7 +115,7 @@ fun SettingsScreen() {
                 Spacer(Modifier.height(Space.m))
                 Group {
                     Item(
-                        Lucide.drawable.lucide_ic_paintbrush, "Wallpaper colors", "Use Material You colors instead of Nord",
+                        Lucide.Paintbrush, "Wallpaper colors", "Use Material You colors instead of Nord",
                         Modifier.toggleable(prefs.dynamicColor, role = Role.Switch) { on -> app.scope.launch { app.store.setDynamicColor(on) } },
                     ) { Switch(prefs.dynamicColor, onCheckedChange = null) }
                 }
@@ -113,39 +124,39 @@ fun SettingsScreen() {
             Label("General")
             Group {
                 Item(
-                    Lucide.drawable.lucide_ic_bell, "Notifications", "Approvals, finished tasks and errors",
+                    Lucide.Bell, "Notifications", "Approvals, finished tasks and errors",
                     Modifier.clickable { open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) },
-                ) { Trailing(Lucide.drawable.lucide_ic_chevron_right) }
+                ) { Trailing(Lucide.ChevronRight) }
                 Divider()
                 Item(
-                    Lucide.drawable.lucide_ic_battery_charging, "Battery optimization", "Exempt PocketCode so approvals keep arriving",
+                    Lucide.BatteryCharging, "Battery optimization", "Exempt PocketCode so approvals keep arriving",
                     Modifier.clickable { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
-                ) { Trailing(Lucide.drawable.lucide_ic_chevron_right) }
+                ) { Trailing(Lucide.ChevronRight) }
             }
 
             Label("Privacy")
             Group {
-                Item(Lucide.drawable.lucide_ic_shield_check, "No analytics", "Nothing leaves the phone except to bridges you paired")
+                Item(Lucide.ShieldCheck, "No analytics", "Nothing leaves the phone except to bridges you paired")
                 Divider()
                 Item(
-                    Lucide.drawable.lucide_ic_lock, "Keystore encryption",
+                    Lucide.Lock, "Keystore encryption",
                     "${servers.size} paired ${if (servers.size == 1) "bridge" else "bridges"}, tokens sealed on this device",
                 )
             }
 
             Label("About")
             Group {
-                Item(Lucide.drawable.lucide_ic_info, "Version", version ?: "—")
+                Item(Lucide.Info, "Version", version ?: "—")
                 Divider()
                 Item(
-                    Lucide.drawable.lucide_ic_rotate_ccw, "Show the intro again", "The three welcome screens",
+                    Lucide.RotateCcw, "Show the intro again", "The three welcome screens",
                     Modifier.clickable { app.scope.launch { app.store.setOnboarded(false) } },
-                ) { Trailing(Lucide.drawable.lucide_ic_chevron_right) }
+                ) { Trailing(Lucide.ChevronRight) }
                 Divider()
                 Item(
-                    Lucide.drawable.lucide_ic_code_xml, "Source code", "github.com/sammyZi/PocketCode",
+                    Lucide.CodeXml, "Source code", "github.com/sammyZi/PocketCode",
                     Modifier.clickable { open(Intent(Intent.ACTION_VIEW, Uri.parse(REPO))) },
-                ) { Trailing(Lucide.drawable.lucide_ic_external_link) }
+                ) { Trailing(Lucide.ExternalLink) }
             }
         }
     }
@@ -175,7 +186,7 @@ private fun Divider() = HorizontalDivider(Modifier.padding(start = 52.dp), color
 
 @Composable
 private fun Item(
-    @DrawableRes icon: Int,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
@@ -185,7 +196,7 @@ private fun Item(
         modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = Space.m, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(rememberVectorPainter(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
@@ -199,8 +210,8 @@ private fun Item(
 }
 
 @Composable
-private fun Trailing(@DrawableRes icon: Int) =
-    Icon(painterResource(icon), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+private fun Trailing(icon: ImageVector) =
+    Icon(rememberVectorPainter(icon), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
 
 /** A tiny window in the theme it stands for; System is split diagonally between the two. */
 @Composable

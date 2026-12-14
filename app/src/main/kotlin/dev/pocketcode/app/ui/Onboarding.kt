@@ -56,7 +56,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,10 +70,15 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowRight
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.Laptop
 import dev.pocketcode.app.R
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -152,7 +156,7 @@ private fun Pages(pager: PagerState, last: Boolean, onDone: () -> Unit) {
                     label = "cta",
                 ) { isLast -> Text(if (isLast) "Get started" else "Continue", color = Paper, style = MaterialTheme.typography.titleMedium) }
                 Spacer(Modifier.width(Space.s))
-                Icon(painterResource(Lucide.drawable.lucide_ic_arrow_right), null, Modifier.size(20.dp), tint = Paper)
+                Icon(rememberVectorPainter(Lucide.ArrowRight), null, Modifier.size(20.dp), tint = Paper)
             }
         }
     }
@@ -264,7 +268,7 @@ private val Frost @Composable get() = if (LocalDark.current) Color(0xFF88C0D0) e
 @Composable
 private fun Step(tool: String, target: String, accent: Color, tail: @Composable () -> Unit = {}) = Row(verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.size(18.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(painterResource(Lucide.drawable.lucide_ic_check), null, Modifier.size(11.dp), tint = Paper)
+        Icon(rememberVectorPainter(Lucide.Check), null, Modifier.size(11.dp), tint = Paper)
     }
     Spacer(Modifier.width(10.dp))
     Text(tool, fontFamily = Mono, fontSize = 13.sp, color = Muted)
@@ -305,7 +309,7 @@ private fun approveLines(accent: Color): List<@Composable () -> Unit> = listOf(
 private fun pairedLines(accent: Color): List<@Composable () -> Unit> = listOf(
     {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(16.dp), tint = Ink)
+            Icon(rememberVectorPainter(Lucide.Laptop), null, Modifier.size(16.dp), tint = Ink)
             Spacer(Modifier.width(8.dp))
             Text("Dev PC", color = Ink, style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.width(Space.s))

@@ -53,12 +53,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.Trash2
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -275,7 +278,7 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_trash_2), "Discard", Modifier.size(20.dp), tint = c.error)
+                Icon(rememberVectorPainter(Lucide.Trash2), "Discard", Modifier.size(20.dp), tint = c.error)
             }
             val pulse by rememberInfiniteTransition(label = "rec").animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
             Box(Modifier.size(8.dp).alpha(pulse).background(c.error, CircleShape))
@@ -291,10 +294,10 @@ internal fun VoiceRecorder(onCancel: () -> Unit, onDone: (text: String, send: Bo
                 }
             }
             IconButton(onClick = { finish(send = false) }, enabled = finishing == null, modifier = Modifier.size(40.dp)) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_check), "Put the text in the box", Modifier.size(20.dp), tint = c.onSurfaceVariant)
+                Icon(rememberVectorPainter(Lucide.Check), "Put the text in the box", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             FilledIconButton(onClick = { finish(send = true) }, enabled = finishing == null, modifier = Modifier.size(44.dp)) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_arrow_up), "Send", Modifier.size(22.dp))
+                Icon(rememberVectorPainter(Lucide.ArrowUp), "Send", Modifier.size(22.dp))
             }
         }
     }

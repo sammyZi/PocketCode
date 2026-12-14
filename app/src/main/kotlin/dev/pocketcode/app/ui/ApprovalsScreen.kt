@@ -35,9 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.Trash2
 import dev.pocketcode.app.app
 import dev.pocketcode.protocol.AllowRule
 import dev.pocketcode.protocol.AuditEntry
@@ -60,7 +62,7 @@ fun ApprovalsScreen(serverId: String, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Approvals") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
             )
         },
     ) { pad ->
@@ -82,7 +84,7 @@ fun ApprovalsScreen(serverId: String, onBack: () -> Unit) {
                                             .onSuccess { rules = rules?.minus(r) }
                                             .onFailure { error = "Couldn't remove the rule: ${it.message}" }
                                     }
-                                }) { Icon(painterResource(Lucide.drawable.lucide_ic_trash_2), "Remove rule ${r.pattern}") }
+                                }) { Icon(rememberVectorPainter(Lucide.Trash2), "Remove rule ${r.pattern}") }
                             },
                         )
                     }
@@ -139,7 +141,7 @@ private fun DirectApprovals(client: dev.pocketcode.app.BridgeClient, onBack: () 
         topBar = {
             TopAppBar(
                 title = { Text("Approvals") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
             )
         },
     ) { pad ->
@@ -173,7 +175,7 @@ private fun DirectApprovals(client: dev.pocketcode.app.BridgeClient, onBack: () 
                             supportingContent = { Text("${r.action} · ${r.project}", maxLines = 1, overflow = TextOverflow.StartEllipsis) },
                             trailingContent = {
                                 IconButton(onClick = { act { client.api("permission/saved/${r.id}", io.ktor.http.HttpMethod.Delete) } }) {
-                                    Icon(painterResource(Lucide.drawable.lucide_ic_trash_2), "Remove rule ${r.resource}")
+                                    Icon(rememberVectorPainter(Lucide.Trash2), "Remove rule ${r.resource}")
                                 }
                             },
                         )

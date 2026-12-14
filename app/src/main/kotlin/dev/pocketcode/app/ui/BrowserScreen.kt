@@ -38,11 +38,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.viewinterop.AndroidView
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.RotateCw
 import dev.pocketcode.app.app
 import kotlinx.coroutines.runBlocking
 
@@ -87,8 +89,8 @@ fun BrowserScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(end = Space.xs),
                 )
             },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-            actions = { IconButton(onClick = { web?.reload() }) { Icon(painterResource(Lucide.drawable.lucide_ic_rotate_cw), "Reload") } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
+            actions = { IconButton(onClick = { web?.reload() }) { Icon(rememberVectorPainter(Lucide.RotateCw), "Reload") } },
         )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

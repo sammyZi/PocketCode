@@ -37,14 +37,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 import dev.pocketcode.app.BridgeClient
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.delay
@@ -318,7 +319,7 @@ internal fun ConfigEditor(client: BridgeClient, dir: String?, onDismiss: () -> U
             topBar = {
                 TopAppBar(
                     title = { Text("Config") },
-                    navigationIcon = { IconButton(onClick = onDismiss) { Icon(painterResource(Lucide.drawable.lucide_ic_x), "Close") } },
+                    navigationIcon = { IconButton(onClick = onDismiss) { Icon(rememberVectorPainter(Lucide.X), "Close") } },
                     actions = {
                         TextButton(enabled = file != null, onClick = {
                             val path = file.str("path")!!

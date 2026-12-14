@@ -85,8 +85,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowDown
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.Bot
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.CircleAlert
+import com.composables.icons.lucide.CircleCheck
+import com.composables.icons.lucide.Code
+import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.CornerDownRight
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.File
+import com.composables.icons.lucide.FileDiff
+import com.composables.icons.lucide.FolderTree
+import com.composables.icons.lucide.GitFork
+import com.composables.icons.lucide.Globe
+import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.ListTodo
+import com.composables.icons.lucide.Mic
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Redo2
+import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.Share2
+import com.composables.icons.lucide.Shrink
+import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.Terminal
+import com.composables.icons.lucide.TextCursor
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Undo2
+import com.composables.icons.lucide.X
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.togetherWith
@@ -272,42 +307,42 @@ fun ChatScreen(
                         )
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
                 actions = {
                     // A terminal on the computer: OpenCode's, or the bridge's own; changes and files come from git and the disk.
-                    if (hasOpenCode || !client.server.direct) IconButton(onClick = onTerminal) { Icon(painterResource(Lucide.drawable.lucide_ic_terminal), "Terminal") }
+                    if (hasOpenCode || !client.server.direct) IconButton(onClick = onTerminal) { Icon(rememberVectorPainter(Lucide.Terminal), "Terminal") }
                     IconButton(onClick = onDiff) {
                         BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
-                            Icon(painterResource(Lucide.drawable.lucide_ic_file_diff), "Changed files")
+                            Icon(rememberVectorPainter(Lucide.FileDiff), "Changed files")
                         }
                     }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "Session actions") }
+                        IconButton(onClick = { menu = true }) { Icon(rememberVectorPainter(Lucide.EllipsisVertical), "Session actions") }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
                             @Composable
-                            fun Item(label: String, icon: Int, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
+                            fun Item(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
                                 text = { Text(label) },
-                                leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(rememberVectorPainter(icon), null, Modifier.size(18.dp)) },
                                 enabled = enabled,
                                 onClick = { menu = false; onClick() },
                             )
-                            Item("To-dos" + if (chat.todos.isEmpty()) "" else " (${chat.todos.count { it.status == "completed" }}/${chat.todos.size})", Lucide.drawable.lucide_ic_list_todo) { sheet = "todos" }
-                            if (!claude) Item("Sub-agents", Lucide.drawable.lucide_ic_bot) {
+                            Item("To-dos" + if (chat.todos.isEmpty()) "" else " (${chat.todos.count { it.status == "completed" }}/${chat.todos.size})", Lucide.ListTodo) { sheet = "todos" }
+                            if (!claude) Item("Sub-agents", Lucide.Bot) {
                                 sheet = "children"; children = null
                                 act { children = client.children(sessionId) }
                             }
-                            Item("Files", Lucide.drawable.lucide_ic_folder_tree, onClick = onFiles)
-                            if (!client.server.direct) Item("Browser", Lucide.drawable.lucide_ic_globe, onClick = onBrowser)
-                            if (claude) Item("Background tasks" + chat.tasks.count { it.state == "running" }.let { if (it > 0) " ($it)" else "" }, Lucide.drawable.lucide_ic_layers) { sheet = "tasks" }
-                            if (claude) Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
+                            Item("Files", Lucide.FolderTree, onClick = onFiles)
+                            if (!client.server.direct) Item("Browser", Lucide.Globe, onClick = onBrowser)
+                            if (claude) Item("Background tasks" + chat.tasks.count { it.state == "running" }.let { if (it > 0) " ($it)" else "" }, Lucide.Layers) { sheet = "tasks" }
+                            if (claude) Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.forkClaude(sessionId)) } }
                             if (!claude) {
-                                Item("Fork session", Lucide.drawable.lucide_ic_git_fork, online) { act { onOpenSession(client.fork(sessionId)) } }
-                                Item("Compact", Lucide.drawable.lucide_ic_shrink, online && !chat.busy) { act { client.compact(sessionId) } }
-                                Item("Undo last message", Lucide.drawable.lucide_ic_undo_2, online && !chat.busy) { sheet = "undo" }
-                                Item("Redo", Lucide.drawable.lucide_ic_redo_2, online && !chat.busy) { sheet = "redo" }
+                                Item("Fork session", Lucide.GitFork, online) { act { onOpenSession(client.fork(sessionId)) } }
+                                Item("Compact", Lucide.Shrink, online && !chat.busy) { act { client.compact(sessionId) } }
+                                Item("Undo last message", Lucide.Undo2, online && !chat.busy) { sheet = "undo" }
+                                Item("Redo", Lucide.Redo2, online && !chat.busy) { sheet = "redo" }
                             }
                             // OpenCode 2's own API has no share links.
-                            if (!client.server.direct && !claude) Item("Share link", Lucide.drawable.lucide_ic_share_2, online) { share() }
+                            if (!client.server.direct && !claude) Item("Share link", Lucide.Share2, online) { share() }
                         }
                     }
                 },
@@ -342,7 +377,7 @@ fun ChatScreen(
                                     Text("${chat.todos.count { it.status == "completed" }}/${chat.todos.size}" + (todoNow?.let { " · ${it.content}" } ?: ""),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
                                 },
-                                leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_list_todo), null, Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(rememberVectorPainter(Lucide.ListTodo), null, Modifier.size(16.dp)) },
                             )
                             if (running > 0) androidx.compose.material3.AssistChip(
                                 onClick = { sheet = "tasks" },
@@ -518,7 +553,7 @@ private fun Messages(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = CircleShape,
-            ) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_down), "Jump to the newest message", Modifier.size(20.dp)) }
+            ) { Icon(rememberVectorPainter(Lucide.ArrowDown), "Jump to the newest message", Modifier.size(20.dp)) }
         }
     }
 }
@@ -639,7 +674,7 @@ private fun StepsView(steps: Steps, live: Boolean, since: Long, modifier: Modifi
     val cs = MaterialTheme.colorScheme
     val failed = steps.items.any { it is ToolItem && it.call.status == ToolStatus.FAILED }
     val chevron = @Composable {
-        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_down else Lucide.drawable.lucide_ic_chevron_right), if (open) "Hide steps" else "Show steps",
+        Icon(rememberVectorPainter(if (open) Lucide.ChevronDown else Lucide.ChevronRight), if (open) "Hide steps" else "Show steps",
             Modifier.padding(start = 4.dp).size(16.dp), tint = cs.onSurfaceVariant)
     }
     Column(modifier.fillMaxWidth().animateContentSize()) {
@@ -750,7 +785,7 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
         }
         is NoticeItem -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = side.fillMaxWidth()) {
             Row(Modifier.padding(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_circle_alert), null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(rememberVectorPainter(Lucide.CircleAlert), null, tint = MaterialTheme.colorScheme.onErrorContainer)
                 Text(item.text, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -766,8 +801,8 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 when (call.status) {
                     ToolStatus.PENDING, ToolStatus.RUNNING -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    ToolStatus.DONE -> Icon(painterResource(Lucide.drawable.lucide_ic_circle_check), "Done", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    ToolStatus.FAILED -> Icon(painterResource(Lucide.drawable.lucide_ic_circle_alert), "Failed", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    ToolStatus.DONE -> Icon(rememberVectorPainter(Lucide.CircleCheck), "Done", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    ToolStatus.FAILED -> Icon(rememberVectorPainter(Lucide.CircleAlert), "Failed", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                 }
                 // MCP tools are "mcp__server__tool": the tool's own name is enough. One line; details open below.
                 Text(call.name.substringAfterLast("__"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
@@ -782,7 +817,7 @@ private fun ToolRow(call: ToolCall, modifier: Modifier) {
                 )
                 val (add, del) = remember(call.patch) { lineCounts(call.patch) }
                 if (add + del > 0) ChangeCounts(add, del)
-                Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Collapse" else "Expand", Modifier.size(18.dp))
+                Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), if (open) "Collapse" else "Expand", Modifier.size(18.dp))
             }
             if (open) {
                 val patch = call.patch
@@ -818,7 +853,7 @@ private fun ChangesCard(c: Changes, onDiff: () -> Unit, onOpenFile: (String) -> 
             // A file opens itself (the viewer shows its changes); "View changes" opens them all.
             Row(Modifier.fillMaxWidth().clickable { onOpenFile(f.path) }.padding(horizontal = Space.m, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Icon(painterResource(if (f.created) Lucide.drawable.lucide_ic_file else Lucide.drawable.lucide_ic_code), null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+                Icon(rememberVectorPainter(if (f.created) Lucide.File else Lucide.Code), null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
                 Text(f.path.substringAfterLast('/').substringAfterLast('\\'), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (f.created) DiffGreen else cs.onSurface, modifier = Modifier.weight(1f))
                 if (f.created) Text("A", style = MaterialTheme.typography.labelMedium, color = DiffGreen)
@@ -865,7 +900,7 @@ private fun Expandable(modifier: Modifier, label: String, text: String, mono: Bo
     Column(modifier.fillMaxWidth().clickable { open = !open }.animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (open) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = if (mono) Mono else null)
     }
@@ -943,7 +978,7 @@ private fun Composer(
         if (suggestion != null && text.isEmpty() && !busy && !recording) androidx.compose.material3.SuggestionChip(
             onClick = { field = TextFieldValue(suggestion, TextRange(suggestion.length)) },
             label = { Text(suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            icon = { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_right), null, Modifier.size(16.dp)) },
+            icon = { Icon(rememberVectorPainter(Lucide.CornerDownRight), null, Modifier.size(16.dp)) },
             modifier = Modifier.padding(horizontal = Space.s),
         )
         if (mention != null && fileHits.isNotEmpty() && !recording) Column(Modifier.fillMaxWidth().padding(bottom = Space.xs)) {
@@ -956,7 +991,7 @@ private fun Composer(
                     }.padding(horizontal = Space.m, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_file), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+                    Icon(rememberVectorPainter(Lucide.File), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
                     Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                     Text(path.substringBeforeLast('/', ""), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1,
                         overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f))
@@ -973,7 +1008,7 @@ private fun Composer(
                     selected = false,
                     onClick = { files = files - f },
                     label = { Text(f.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp)) },
-                    trailingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_x), "Remove ${f.filename}", Modifier.size(16.dp)) },
+                    trailingIcon = { Icon(rememberVectorPainter(Lucide.X), "Remove ${f.filename}", Modifier.size(16.dp)) },
                 )
             }
         }
@@ -1005,7 +1040,7 @@ private fun Composer(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconButton(modifier = Modifier.size(44.dp), onClick = { pick.launch(if (!shellPrefix) arrayOf("image/*") else arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_plus), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
+                Icon(rememberVectorPainter(Lucide.Plus), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val agentChip = remember { MutableInteractionSource() }
             if (agent != null || shell) {
@@ -1029,7 +1064,7 @@ private fun Composer(
             ) {
                 Text(model ?: "Default", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
+                Icon(rememberVectorPainter(Lucide.ChevronDown), null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
             }
             // Everything after this sits at the right edge; send/stop last.
             Spacer(Modifier.weight(1f))
@@ -1054,7 +1089,7 @@ private fun Composer(
                         .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Tell the agent what to do"))
                 }
             }) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_mic), "Speak", Modifier.size(20.dp), tint = c.onSurfaceVariant)
+                Icon(rememberVectorPainter(Lucide.Mic), "Speak", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val source = remember { MutableInteractionSource() }
             FilledIconButton(
@@ -1068,8 +1103,8 @@ private fun Composer(
                 modifier = Modifier.size(44.dp).pressScale(source),
             ) {
                 AnimatedContent(stop, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "act") { isStop ->
-                    if (isStop) Icon(painterResource(Lucide.drawable.lucide_ic_square), "Stop the agent", Modifier.size(18.dp))
-                    else Icon(painterResource(Lucide.drawable.lucide_ic_arrow_up), "Send", Modifier.size(22.dp))
+                    if (isStop) Icon(rememberVectorPainter(Lucide.Square), "Stop the agent", Modifier.size(18.dp))
+                    else Icon(rememberVectorPainter(Lucide.ArrowUp), "Send", Modifier.size(22.dp))
                 }
             }
         }
@@ -1089,7 +1124,7 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, claude: Boolean
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         OutlinedTextField(
             query, { query = it }, placeholder = { Text("Search models") }, singleLine = true,
-            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_search), null, Modifier.size(18.dp)) },
+            leadingIcon = { Icon(rememberVectorPainter(Lucide.Search), null, Modifier.size(18.dp)) },
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m),
@@ -1100,7 +1135,7 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, claude: Boolean
                     headlineContent = { Text("Default model") },
                     supportingContent = { Text("Whatever the agent is configured to use") },
                     modifier = Modifier.clickable { onPick(null) },
-                    trailingContent = { if (current == null) Icon(painterResource(Lucide.drawable.lucide_ic_circle_check), "Selected", tint = MaterialTheme.colorScheme.primary) },
+                    trailingContent = { if (current == null) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary) },
                 )
             }
             items(shown, key = { it.providerId + "/" + it.modelId }) { m ->
@@ -1117,7 +1152,7 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, claude: Boolean
                     supportingContent = { Text("${m.providerId}/${m.modelId}", fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
                     modifier = Modifier.clickable { onPick(ModelRef(m.providerId, m.modelId)) },
                     trailingContent = {
-                        if (current?.providerId == m.providerId && current.modelId == m.modelId) Icon(painterResource(Lucide.drawable.lucide_ic_circle_check), "Selected", tint = MaterialTheme.colorScheme.primary)
+                        if (current?.providerId == m.providerId && current.modelId == m.modelId) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary)
                     },
                 )
             }
@@ -1137,7 +1172,7 @@ private fun AgentSheet(agents: List<OcAgent>, current: String?, onPick: (String?
                 headlineContent = { Text(a.name, fontFamily = Mono) },
                 supportingContent = a.description?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
                 trailingContent = if (a.name == (current ?: agents.firstOrNull()?.name)) {
-                    { Icon(painterResource(Lucide.drawable.lucide_ic_check), "Current") }
+                    { Icon(rememberVectorPainter(Lucide.Check), "Current") }
                 } else null,
                 modifier = Modifier.clickable { onPick(a.name) },
             )
@@ -1231,7 +1266,7 @@ private fun ModeSheet(
                 headlineContent = { Text(m.name) },
                 supportingContent = m.description?.let { { Text(it) } },
                 trailingContent = if (m.id == current) {
-                    { Icon(painterResource(Lucide.drawable.lucide_ic_check), "Current", tint = MaterialTheme.colorScheme.primary) }
+                    { Icon(rememberVectorPainter(Lucide.Check), "Current", tint = MaterialTheme.colorScheme.primary) }
                 } else null,
                 modifier = Modifier.clickable { onPick(m.id) },
             )
@@ -1268,19 +1303,19 @@ private fun MessageActions(
     Text(item.text.take(120), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s))
     @Composable
-    fun Action(label: String, icon: Int, danger: Boolean = false, onClick: () -> Unit) = ListItem(
-        leadingContent = { Icon(painterResource(icon), null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+    fun Action(label: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) = ListItem(
+        leadingContent = { Icon(rememberVectorPainter(icon), null, tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
         headlineContent = { Text(label, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
         modifier = Modifier.clickable(onClick = onClick),
     )
     Column(Modifier.padding(bottom = Space.l)) {
-        Action("Copy", Lucide.drawable.lucide_ic_copy, onClick = onCopy)
-        Action("Select text", Lucide.drawable.lucide_ic_text_cursor, onClick = onSelect)
-        onRetry?.let { Action("Edit and resend", Lucide.drawable.lucide_ic_pencil, onClick = it) }
+        Action("Copy", Lucide.Copy, onClick = onCopy)
+        Action("Select text", Lucide.TextCursor, onClick = onSelect)
+        onRetry?.let { Action("Edit and resend", Lucide.Pencil, onClick = it) }
         if (editable) {
-            if (!item.reasoning) Action("Edit", Lucide.drawable.lucide_ic_pencil, onClick = onEdit)
-            Action("Delete this part", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeletePart)
-            Action("Delete the whole message", Lucide.drawable.lucide_ic_trash_2, danger = true, onClick = onDeleteMessage)
+            if (!item.reasoning) Action("Edit", Lucide.Pencil, onClick = onEdit)
+            Action("Delete this part", Lucide.Trash2, danger = true, onClick = onDeletePart)
+            Action("Delete the whole message", Lucide.Trash2, danger = true, onClick = onDeleteMessage)
         }
     }
 }

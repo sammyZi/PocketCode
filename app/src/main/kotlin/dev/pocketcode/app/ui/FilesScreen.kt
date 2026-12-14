@@ -41,11 +41,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.File
+import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.Search
 import dev.pocketcode.app.FileContent
 import dev.pocketcode.app.FileNode
 import dev.pocketcode.app.FileStatus
@@ -132,7 +137,7 @@ fun FilesScreen(serverId: String, sessionId: String?, file: String? = null, onBa
                             overflow = TextOverflow.StartEllipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
             )
         },
     ) { pad ->
@@ -143,7 +148,7 @@ fun FilesScreen(serverId: String, sessionId: String?, file: String? = null, onBa
                         OutlinedTextField(
                             query, { query = it },
                             placeholder = { Text(mode.hint) },
-                            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_search), null) },
+                            leadingIcon = { Icon(rememberVectorPainter(Lucide.Search), null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { search() }),
@@ -179,12 +184,12 @@ fun FilesScreen(serverId: String, sessionId: String?, file: String? = null, onBa
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(painterResource(if (dirNode) Lucide.drawable.lucide_ic_folder else Lucide.drawable.lucide_ic_file), null, Modifier.size(18.dp),
+                            Icon(rememberVectorPainter(if (dirNode) Lucide.Folder else Lucide.File), null, Modifier.size(18.dp),
                                 tint = if (n.ignored) cs.outline else if (dirNode) cs.primary else cs.onSurfaceVariant)
                             Text(n.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = if (n.ignored) cs.outline else cs.onSurface)
                             change?.let { ChangeMark(it, dirNode) }
-                            if (dirNode) Icon(painterResource(Lucide.drawable.lucide_ic_chevron_right), null, Modifier.size(16.dp), tint = cs.outline)
+                            if (dirNode) Icon(rememberVectorPainter(Lucide.ChevronRight), null, Modifier.size(16.dp), tint = cs.outline)
                         }
                     }
                 }
@@ -216,7 +221,7 @@ private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, pa
         topBar = {
             TopAppBar(
                 title = { Text(path.substringAfterLast('/'), fontFamily = Mono, maxLines = 1) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
                 actions = {
                     if (diff != null) FilterChip(showDiff, { showDiff = !showDiff },
                         label = { Text(change?.let { "+${it.added} −${it.removed}" } ?: "Changes") }, modifier = Modifier.padding(end = Space.s))

@@ -24,11 +24,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 
 /** A photo on its own, full screen: pinch to zoom (1–6×), drag to look around, double-tap to zoom in or back out. */
 @Composable
@@ -57,7 +58,7 @@ fun PhotoViewer(image: ImageBitmap, name: String, onDismiss: () -> Unit) {
                 contentScale = ContentScale.Fit,
             )
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp).background(Color.Black.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)) {
-                Icon(painterResource(Lucide.drawable.lucide_ic_x), "Close", tint = Color.White)
+                Icon(rememberVectorPainter(Lucide.X), "Close", tint = Color.White)
             }
         }
     }

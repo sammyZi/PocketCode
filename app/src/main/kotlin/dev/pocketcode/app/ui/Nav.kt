@@ -53,8 +53,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Laptop
+import com.composables.icons.lucide.MessageSquareCode
+import com.composables.icons.lucide.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -105,12 +109,12 @@ val LocalBottomInset = compositionLocalOf { 0.dp }
 
 private val BarSpace: Dp = 88.dp
 
-private data class Tab(val route: Any, val type: KClass<*>, val label: String, val icon: Int)
+private data class Tab(val route: Any, val type: KClass<*>, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
-    Tab(SessionsTab, SessionsTab::class, "Sessions", Lucide.drawable.lucide_ic_message_square_code),
-    Tab(BridgesTab, BridgesTab::class, "Bridges", Lucide.drawable.lucide_ic_laptop),
-    Tab(SettingsTab, SettingsTab::class, "Settings", Lucide.drawable.lucide_ic_settings),
+    Tab(SessionsTab, SessionsTab::class, "Sessions", Lucide.MessageSquareCode),
+    Tab(BridgesTab, BridgesTab::class, "Bridges", Lucide.Laptop),
+    Tab(SettingsTab, SettingsTab::class, "Settings", Lucide.Settings),
 )
 
 private val slideSpring = spring<IntOffset>(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold)
@@ -302,7 +306,7 @@ private fun NavPill(t: Tab, selected: Boolean, onClick: () -> Unit) {
             .animateContentSize(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(t.icon), if (selected) null else t.label, Modifier.size(24.dp), tint = fg)
+        Icon(rememberVectorPainter(t.icon), if (selected) null else t.label, Modifier.size(24.dp), tint = fg)
         AnimatedVisibility(selected, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
             Text(t.label, style = MaterialTheme.typography.labelLarge, color = fg, modifier = Modifier.padding(start = 8.dp))
         }

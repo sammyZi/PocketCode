@@ -55,7 +55,7 @@ dependencies {
     implementation(libs.ktor.client.websockets)
     implementation(libs.markdown.m3)
     implementation(libs.haze)
-    implementation(libs.lucide)
+    implementation(libs.lucide.cmp)
     implementation(libs.code.scanner)
     implementation(libs.haze.blur)
     testImplementation(libs.junit)

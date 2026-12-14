@@ -37,11 +37,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.RefreshCw
 import dev.pocketcode.app.BridgeClient
 import dev.pocketcode.app.app
 import io.ktor.http.HttpMethod
@@ -170,8 +173,8 @@ fun ToolsScreen(serverId: String, onBack: () -> Unit, onFiles: (String) -> Unit,
         topBar = {
             TopAppBar(
                 title = { Text("OpenCode") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-                actions = { IconButton(onClick = { act { } }) { Icon(painterResource(Lucide.drawable.lucide_ic_refresh_cw), "Refresh") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
+                actions = { IconButton(onClick = { act { } }) { Icon(rememberVectorPainter(Lucide.RefreshCw), "Refresh") } },
             )
         },
     ) { pad ->
@@ -328,8 +331,8 @@ private fun DirectTools(client: dev.pocketcode.app.BridgeClient, onBack: () -> U
         topBar = {
             TopAppBar(
                 title = { Text("OpenCode") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
-                actions = { IconButton(onClick = { act { } }) { Icon(painterResource(Lucide.drawable.lucide_ic_refresh_cw), "Refresh") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
+                actions = { IconButton(onClick = { act { } }) { Icon(rememberVectorPainter(Lucide.RefreshCw), "Refresh") } },
             )
         },
     ) { pad ->
@@ -396,7 +399,7 @@ private fun ToolRow(r: ToolEntry) {
         trailingContent = when {
             r.toggle != null -> { { Switch(r.toggle, { r.onClick?.invoke() }) } }
             r.status != null -> { { Text(r.status, fontFamily = Mono, style = MaterialTheme.typography.labelMedium, color = if (r.good) cs.primary else cs.onSurfaceVariant) } }
-            r.onClick != null -> { { Icon(painterResource(Lucide.drawable.lucide_ic_chevron_right), null, Modifier.size(20.dp)) } }
+            r.onClick != null -> { { Icon(rememberVectorPainter(Lucide.ChevronRight), null, Modifier.size(20.dp)) } }
             else -> null
         },
         modifier = if (r.onClick != null && r.toggle == null) Modifier.clickable(onClick = r.onClick) else Modifier,

@@ -64,8 +64,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.res.painterResource
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Archive
+import com.composables.icons.lucide.ArchiveRestore
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.Bell
+import com.composables.icons.lucide.BellOff
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.File
+import com.composables.icons.lucide.FoldVertical
+import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.GitFork
+import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.Images
+import com.composables.icons.lucide.Info
+import com.composables.icons.lucide.Mail
+import com.composables.icons.lucide.MailOpen
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Pin
+import com.composables.icons.lucide.PinOff
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.Share2
+import com.composables.icons.lucide.SquareTerminal
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.X
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -166,10 +195,10 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                         }
                     }
                 },
-                navigationIcon = { if (serverId != null) IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
+                navigationIcon = { if (serverId != null) IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
                 actions = {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                        Icon(painterResource(if (searching) Lucide.drawable.lucide_ic_x else Lucide.drawable.lucide_ic_search), if (searching) "Close search" else "Search sessions")
+                        Icon(rememberVectorPainter(if (searching) Lucide.X else Lucide.Search), if (searching) "Close search" else "Search sessions")
                     }
                 },
             )
@@ -179,7 +208,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                 val source = remember { MutableInteractionSource() }
                 ExtendedFloatingActionButton(
                     onClick = { creating = true },
-                    icon = { Icon(painterResource(Lucide.drawable.lucide_ic_plus), null) },
+                    icon = { Icon(rememberVectorPainter(Lucide.Plus), null) },
                     text = { Text("New session") },
                     interactionSource = source,
                     modifier = Modifier.padding(bottom = bottom).pressScale(source),
@@ -379,7 +408,7 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(if (image != null) Lucide.drawable.lucide_ic_image else Lucide.drawable.lucide_ic_file), null, Modifier.size(18.dp))
+                            Icon(rememberVectorPainter(if (image != null) Lucide.Image else Lucide.File), null, Modifier.size(18.dp))
                             Spacer(Modifier.width(Space.s))
                             Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             f.bytes?.let { Text(android.text.format.Formatter.formatShortFileSize(context, it.size.toLong()), style = MaterialTheme.typography.labelSmall) }
@@ -426,7 +455,7 @@ private fun FolderHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Icon(painterResource(if (pin) Lucide.drawable.lucide_ic_pin else Lucide.drawable.lucide_ic_folder), null, Modifier.size(18.dp), tint = accent ?: cs.primary)
+        Icon(rememberVectorPainter(if (pin) Lucide.Pin else Lucide.Folder), null, Modifier.size(18.dp), tint = accent ?: cs.primary)
         Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (accent != null) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (accent != null) Text(
             if (waiting > 0) "$waiting waiting" else "$working working", style = MaterialTheme.typography.labelMedium, color = cs.surface,
@@ -434,7 +463,7 @@ private fun FolderHeader(
         )
         Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
             modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
-        Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+        Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
     }
 }
 
@@ -446,7 +475,7 @@ private fun AppChip(label: String, app: CodingApp?, selected: Boolean, onClick: 
         selected, onClick,
         label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else null) },
         leadingIcon = {
-            if (selected) Icon(painterResource(Lucide.drawable.lucide_ic_check), null, Modifier.size(18.dp))
+            if (selected) Icon(rememberVectorPainter(Lucide.Check), null, Modifier.size(18.dp))
             else app?.let { AppMark(it, size = 18.dp) }
         },
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
@@ -480,8 +509,8 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                     s.title.ifBlank { "Untitled" }, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (marks.unread) FontWeight.SemiBold else null,
                 )
-                if (marks.pinned) Icon(painterResource(Lucide.drawable.lucide_ic_pin), "Pinned", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
-                if (marks.muted) Icon(painterResource(Lucide.drawable.lucide_ic_bell_off), "Muted", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+                if (marks.pinned) Icon(rememberVectorPainter(Lucide.Pin), "Pinned", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+                if (marks.muted) Icon(rememberVectorPainter(Lucide.BellOff), "Muted", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
             }
         },
         supportingContent = {
@@ -503,41 +532,41 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (pending > 0) Badge(containerColor = cs.tertiary) { Text("$pending") }
                 Box {
-                    IconButton(onClick = { menu = true; export = false }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${s.title}") }
+                    IconButton(onClick = { menu = true; export = false }) { Icon(rememberVectorPainter(Lucide.EllipsisVertical), "More for ${s.title}") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         @Composable
-                        fun item(label: String, icon: Int, action: String, color: androidx.compose.ui.graphics.Color = cs.onSurface) = DropdownMenuItem(
+                        fun item(label: String, icon: ImageVector, action: String, color: androidx.compose.ui.graphics.Color = cs.onSurface) = DropdownMenuItem(
                             text = { Text(label, color = color) },
-                            leadingIcon = { Icon(painterResource(icon), null, Modifier.size(20.dp), tint = color) },
+                            leadingIcon = { Icon(rememberVectorPainter(icon), null, Modifier.size(20.dp), tint = color) },
                             onClick = { menu = false; onAction(action) },
                         )
-                        item(if (marks.pinned) "Unpin" else "Pin", if (marks.pinned) Lucide.drawable.lucide_ic_pin_off else Lucide.drawable.lucide_ic_pin, "pin")
-                        item("Rename", Lucide.drawable.lucide_ic_pencil, "rename")
-                        item("Copy session ID", Lucide.drawable.lucide_ic_copy, "copy")
-                        item(if (marks.unread) "Mark as read" else "Mark as unread", if (marks.unread) Lucide.drawable.lucide_ic_mail_open else Lucide.drawable.lucide_ic_mail, "unread")
-                        item(if (marks.muted) "Unmute" else "Mute", if (marks.muted) Lucide.drawable.lucide_ic_bell else Lucide.drawable.lucide_ic_bell_off, "mute")
-                        item(if (marks.archived) "Unarchive" else "Archive", if (marks.archived) Lucide.drawable.lucide_ic_archive_restore else Lucide.drawable.lucide_ic_archive, "archive")
-                        if (r.session.agent == "claude") item("Continue on computer", Lucide.drawable.lucide_ic_square_terminal, "resume")
+                        item(if (marks.pinned) "Unpin" else "Pin", if (marks.pinned) Lucide.PinOff else Lucide.Pin, "pin")
+                        item("Rename", Lucide.Pencil, "rename")
+                        item("Copy session ID", Lucide.Copy, "copy")
+                        item(if (marks.unread) "Mark as read" else "Mark as unread", if (marks.unread) Lucide.MailOpen else Lucide.Mail, "unread")
+                        item(if (marks.muted) "Unmute" else "Mute", if (marks.muted) Lucide.Bell else Lucide.BellOff, "mute")
+                        item(if (marks.archived) "Unarchive" else "Archive", if (marks.archived) Lucide.ArchiveRestore else Lucide.Archive, "archive")
+                        if (r.session.agent == "claude") item("Continue on computer", Lucide.SquareTerminal, "resume")
                         HorizontalDivider()
                         // Compact and fork are OpenCode's; JSON, media and info need OpenCode 2 paired directly.
                         val oc = r.session.agent != "claude"
                         val direct = r.client.server.direct
-                        if (oc) item("Compact", Lucide.drawable.lucide_ic_fold_vertical, "compact")
-                        if (oc) item("Fork", Lucide.drawable.lucide_ic_git_fork, "fork")
+                        if (oc) item("Compact", Lucide.FoldVertical, "compact")
+                        if (oc) item("Fork", Lucide.GitFork, "fork")
                         DropdownMenuItem(
                             text = { Text("Export") },
-                            leadingIcon = { Icon(painterResource(Lucide.drawable.lucide_ic_share_2), null, Modifier.size(20.dp)) },
-                            trailingIcon = { Icon(painterResource(if (export) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(rememberVectorPainter(Lucide.Share2), null, Modifier.size(20.dp)) },
+                            trailingIcon = { Icon(rememberVectorPainter(if (export) Lucide.ChevronUp else Lucide.ChevronDown), null, Modifier.size(18.dp)) },
                             onClick = { export = !export },
                         )
                         if (export) {
                             DropdownMenuItem(text = { Text("As Markdown") }, onClick = { menu = false; onAction("markdown") }, modifier = Modifier.padding(start = Space.l))
                             if (direct) DropdownMenuItem(text = { Text("As JSON") }, onClick = { menu = false; onAction("json") }, modifier = Modifier.padding(start = Space.l))
                         }
-                        if (direct) item("Session media", Lucide.drawable.lucide_ic_images, "media")
-                        if (direct) item("Session info", Lucide.drawable.lucide_ic_info, "info")
+                        if (direct) item("Session media", Lucide.Images, "media")
+                        if (direct) item("Session info", Lucide.Info, "info")
                         HorizontalDivider()
-                        item("Delete session", Lucide.drawable.lucide_ic_trash_2, "delete", cs.error)
+                        item("Delete session", Lucide.Trash2, "delete", cs.error)
                     }
                 }
             }

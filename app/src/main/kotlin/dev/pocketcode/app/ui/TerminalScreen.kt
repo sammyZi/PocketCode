@@ -42,10 +42,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ClipboardPaste
+import com.composables.icons.lucide.CornerDownLeft
+import com.composables.icons.lucide.Keyboard
+import com.composables.icons.lucide.PanelLeft
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.X
 import dev.pocketcode.app.Pty
 import dev.pocketcode.app.app
 import dev.pocketcode.protocol.ProtocolJson
@@ -194,16 +202,16 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                 }
                 HorizontalDivider(color = Color(0xFF2A2A2A))
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    DrawerAction(Lucide.drawable.lucide_ic_plus, "New") {
+                    DrawerAction(Lucide.Plus, "New") {
                         scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } }
                     }
-                    DrawerAction(Lucide.drawable.lucide_ic_keyboard, "Keyboard") {
+                    DrawerAction(Lucide.Keyboard, "Keyboard") {
                         scope.launch { drawer.close() }
                         web?.let { w -> w.requestFocus(); w.evaluateJavascript("term.focus()", null)
                             (w.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(w, 0) }
                     }
-                    DrawerAction(Lucide.drawable.lucide_ic_clipboard_paste, "Paste") { clipboard.getText()?.text?.let(::send); scope.launch { drawer.close() } }
-                    DrawerAction(Lucide.drawable.lucide_ic_x, "Close") {
+                    DrawerAction(Lucide.ClipboardPaste, "Paste") { clipboard.getText()?.text?.let(::send); scope.launch { drawer.close() } }
+                    DrawerAction(Lucide.X, "Close") {
                         val id = current ?: return@DrawerAction
                         scope.launch {
                             runCatching { client.oc("pty/$id", HttpMethod.Delete, directory = dir); reload() }
@@ -218,12 +226,12 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
             // A slim bar: the way back, and the sessions drawer for anyone who doesn't know to swipe from the edge.
             Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF0D0D0D)), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { scope.launch { drawer.open() } }.padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_panel_left), "Sessions", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(rememberVectorPainter(Lucide.PanelLeft), "Sessions", tint = Color.White, modifier = Modifier.size(18.dp))
                     val p = ptys.firstOrNull { it.id == current }
                     Text(p?.let { if (it.desktop) it.title else "Terminal ${ptys.filter { o -> !o.desktop }.indexOf(it) + 1}" } ?: "Terminal",
                         color = Color.White, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
@@ -232,7 +240,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                         modifier = Modifier.background(Color(0xFF80DEEA), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp))
                 }
                 IconButton(onClick = { scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } } }) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_plus), "New session", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(rememberVectorPainter(Lucide.Plus), "New session", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             if (status.isNotBlank()) Text(status, color = Color(0xFFFFB74D), fontFamily = Mono, style = MaterialTheme.typography.labelMedium,
@@ -280,7 +288,7 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             },
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = ::run) { Icon(painterResource(Lucide.drawable.lucide_ic_corner_down_left), "Run", tint = Color.White) }
+                        IconButton(onClick = ::run) { Icon(rememberVectorPainter(Lucide.CornerDownLeft), "Run", tint = Color.White) }
                     }
                 }
             }
@@ -304,9 +312,9 @@ private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun DrawerAction(icon: Int, label: String, onClick: () -> Unit) {
+private fun DrawerAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(icon), null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(rememberVectorPainter(icon), null, tint = Color.White, modifier = Modifier.size(20.dp))
         Text(label, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }

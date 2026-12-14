@@ -64,8 +64,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import com.composables.icons.lucide.R as Lucide
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.ClipboardPaste
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.Laptop
+import com.composables.icons.lucide.ScanQrCode
+import com.composables.icons.lucide.ShieldCheck
+import com.composables.icons.lucide.Wifi
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -106,7 +112,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
             TopAppBar(
                 title = { Text("Bridges") },
                 actions = {
-                    IconButton(onClick = { pasting = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_clipboard_paste), "Paste pairing link") }
+                    IconButton(onClick = { pasting = true }) { Icon(rememberVectorPainter(Lucide.ClipboardPaste), "Paste pairing link") }
                 },
             )
         },
@@ -114,7 +120,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
             val source = remember { MutableInteractionSource() }
             ExtendedFloatingActionButton(
                 onClick = { scanQr(context) { pasted = it } },
-                icon = { Icon(painterResource(Lucide.drawable.lucide_ic_scan_qr_code), null) },
+                icon = { Icon(rememberVectorPainter(Lucide.ScanQrCode), null) },
                 text = { Text("Scan QR") },
                 interactionSource = source,
                 modifier = Modifier.padding(bottom = bottom).pressScale(source),
@@ -125,7 +131,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), contentPadding = PaddingValues(bottom = bottom + 88.dp)) {
                 if (!lan) item {
                     ListItem(
-                        leadingContent = { Icon(painterResource(Lucide.drawable.lucide_ic_wifi), null) },
+                        leadingContent = { Icon(rememberVectorPainter(Lucide.Wifi), null) },
                         headlineContent = { Text("Allow access to your Wi-Fi") },
                         supportingContent = { Text("Needed to find and reach the computer running the bridge.") },
                         trailingContent = { TextButton(onClick = { askLan.launch(LOCAL_NETWORK) }) { Text("Allow") } },
@@ -187,7 +193,7 @@ fun ServersScreen(pair: Pending.Pair?, onPairHandled: () -> Unit, onOpen: (Strin
 @Composable
 private fun EmptyBridges(modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(rememberVectorPainter(Lucide.Laptop), null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
         Text("Pair your computer", style = MaterialTheme.typography.headlineSmall)
         Text(
             "PocketCode talks to a small bridge that runs next to your coding agent. Nothing is opened to the internet.",
@@ -281,7 +287,7 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
             }
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(painterResource(Lucide.drawable.lucide_ic_ellipsis_vertical), "More for ${c.server.name}") }
+            IconButton(onClick = { menu = true }) { Icon(rememberVectorPainter(Lucide.EllipsisVertical), "More for ${c.server.name}") }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 // Only where OpenCode runs: a Claude Code bridge has no OpenCode files, terminal or MCP.
                 if ("opencode" in c.apps) DropdownMenuItem(text = { Text("OpenCode: files, terminal, MCP…") }, onClick = {
@@ -314,7 +320,7 @@ private fun BridgeTile(dot: Color?, label: String? = null) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.size(48.dp)) {
         Box(Modifier.fillMaxSize().background(cs.secondaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(24.dp), tint = cs.onSecondaryContainer)
+            Icon(rememberVectorPainter(Lucide.Laptop), null, Modifier.size(24.dp), tint = cs.onSecondaryContainer)
         }
         if (dot != null) Box(
             Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(14.dp)
@@ -408,7 +414,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).background(cs.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_laptop), null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
+                    Icon(rememberVectorPainter(Lucide.Laptop), null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
                 }
                 Spacer(Modifier.width(Space.m))
                 Column(Modifier.weight(1f)) {
@@ -432,7 +438,7 @@ private fun PairDialog(p: Pending.Pair, onDone: () -> Unit) {
                     Modifier.fillMaxWidth().background(cs.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(horizontal = Space.m, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(painterResource(Lucide.drawable.lucide_ic_shield_check), null, Modifier.size(20.dp), tint = cs.primary)
+                    Icon(rememberVectorPainter(Lucide.ShieldCheck), null, Modifier.size(20.dp), tint = cs.primary)
                     Spacer(Modifier.width(Space.m))
                     Column(Modifier.weight(1f)) {
                         Text("Key  ${pin.take(8)}", fontFamily = Mono, style = MaterialTheme.typography.titleSmall)
