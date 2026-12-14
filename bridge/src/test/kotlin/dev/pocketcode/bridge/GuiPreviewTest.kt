@@ -1,7 +1,5 @@
 package dev.pocketcode.bridge
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import dev.pocketcode.protocol.SessionInfo
@@ -40,7 +38,7 @@ class GuiPreviewTest {
         )
         for (dark in listOf(true, false)) for (page in Page.entries) {
             val scene = ImageComposeScene(1080, 740, Density(1f)) {
-                MaterialTheme(colorScheme = if (dark) NordDark else NordLight) { Surface(color = MaterialTheme.colorScheme.background) { Shell(ui, page) } }
+                BridgeTheme(dark) { Shell(ui, page) }
             }
             scene.render(0); Thread.sleep(300); scene.render(500_000_000); scene.render(1_000_000_000)
             File(out, "${if (dark) "dark" else "light"}-${page.name.lowercase()}.png").writeBytes(scene.render(2_000_000_000).encodeToData()!!.bytes)

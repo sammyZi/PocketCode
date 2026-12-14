@@ -107,7 +107,6 @@ class Shares(
         }
     }
 
-    fun url(s: Share) = tunnel.url.value?.let { "$it/s/${s.token}" }
 
     /** Shares [sessionId] and opens the tunnel if it isn't open yet. Returns the new share; its link comes with the tunnel. */
     fun create(sessionId: String, title: String, control: Boolean, minutes: Int, pin: String?, maxViewers: Int?): Share {

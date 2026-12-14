@@ -1,18 +1,18 @@
 package dev.pocketcode.bridge
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -30,31 +30,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -69,38 +56,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
 import com.composables.icons.lucide.Activity
-import com.composables.icons.lucide.Check
-import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Copy
-import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.ExternalLink
-import com.composables.icons.lucide.Eye
-import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.FolderOpen
-import com.composables.icons.lucide.Globe
-import com.composables.icons.lucide.Laptop
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MessagesSquare
@@ -108,14 +93,12 @@ import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.QrCode
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.ScrollText
+import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.Share2
-import com.composables.icons.lucide.ShieldCheck
 import com.composables.icons.lucide.Smartphone
-import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.TriangleAlert
-import com.composables.icons.lucide.UserX
-import com.composables.icons.lucide.Users
+import com.composables.icons.lucide.X
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -162,7 +145,7 @@ fun runWindow(ui: BridgeUi) = application {
     var visible by remember { mutableStateOf(!(ui.startHidden && tray)) }
     val icon = rememberVectorPainter(AppIcon)
     fun quit() { ui.shares.close(); exitApplication(); exitProcess(0) }
-    if (tray) Tray(icon, tooltip = "PocketCode bridge · ${ui.name}", onAction = { visible = true }) {
+    if (tray) Tray(icon, tooltip = "PocketCode · ${ui.name}", onAction = { visible = true }) {
         Item("Open PocketCode", onClick = { visible = true })
         Item("Quit", onClick = ::quit)
     }
@@ -171,18 +154,23 @@ fun runWindow(ui: BridgeUi) = application {
         visible = visible,
         title = "PocketCode",
         icon = icon,
-        state = rememberWindowState(size = DpSize(1080.dp, 740.dp)),
+        state = rememberWindowState(size = DpSize(1040.dp, 700.dp)),
     ) {
-        window.minimumSize = java.awt.Dimension(820, 600)
+        window.minimumSize = java.awt.Dimension(820, 560)
         val dark = when (settings.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-        MaterialTheme(colorScheme = if (dark) NordDark else NordLight) {
-            Surface(color = MaterialTheme.colorScheme.background) { Shell(ui) }
-        }
+        BridgeTheme(dark) { Shell(ui) }
+    }
+}
+
+@Composable
+internal fun BridgeTheme(dark: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, typography = Type) {
+        Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onSurface, content = content)
     }
 }
 
 internal enum class Page(val label: String, val icon: ImageVector) {
-    Pair("Pair", Lucide.QrCode), Devices("Devices", Lucide.Smartphone), Sessions("Sessions", Lucide.MessagesSquare),
+    Pair("Pair a phone", Lucide.QrCode), Devices("Devices", Lucide.Smartphone), Sessions("Sessions", Lucide.MessagesSquare),
     Sharing("Sharing", Lucide.Share2), Activity("Activity", Lucide.ScrollText), Settings("Settings", Lucide.Settings),
 }
 
@@ -198,26 +186,26 @@ internal fun Shell(ui: BridgeUi, start: Page = Page.Pair) {
             if (e.type == EventType.SESSION_STATUS && e.sessionId != null) busy[e.sessionId!!] = runCatching { e.payload<SessionStatus>().busy }.getOrDefault(false)
         }
     }
+    val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxSize()) {
-        NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, header = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)) {
-                Logo(40.dp)
+        Column(Modifier.width(216.dp).fillMaxHeight().background(cs.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 16.dp)) {
+            Row(Modifier.padding(start = 8.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Mark(20.dp)
+                Text("PocketCode", style = MaterialTheme.typography.titleSmall)
             }
-        }) {
-            Page.entries.forEach { p ->
-                NavigationRailItem(
-                    selected = page == p, onClick = { page = p }, label = { Text(p.label) },
-                    icon = {
-                        if (p == Page.Sharing && shares.isNotEmpty()) BadgedBox(badge = { Badge { Text("${shares.size}") } }) { Icon(p.icon, null) }
-                        else Icon(p.icon, null)
-                    },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Page.entries.forEach { p -> NavItem(p.icon, p.label, page == p, if (p == Page.Sharing && shares.isNotEmpty()) "${shares.size}" else null) { page = p } }
             }
             Spacer(Modifier.weight(1f))
-            Text("v$VERSION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 14.dp))
+            Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Dot(Green)
+                Text(ui.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("v$VERSION", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
         }
-        AnimatedContent(page, transitionSpec = { fadeIn() togetherWith fadeOut() }, modifier = Modifier.fillMaxSize()) { p ->
-            when (p) {
+        Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            when (page) {
                 Page.Pair -> PairPage(ui)
                 Page.Devices -> DevicesPage(ui)
                 Page.Sessions -> SessionsPage(ui, busy) { sharing = it }
@@ -234,18 +222,18 @@ internal fun Shell(ui: BridgeUi, start: Page = Page.Pair) {
 
 @Composable
 private fun PageFrame(title: String, subtitle: String, actions: @Composable RowScope.() -> Unit = {}, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 26.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxSize().padding(start = 40.dp, end = 40.dp, top = 32.dp, bottom = 24.dp)) {
+        Row(Modifier.widthIn(max = 860.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(28.dp))
         Column(
-            (if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).widthIn(max = 980.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
+            (if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).widthIn(max = 860.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(28.dp), content = content,
         )
     }
 }
@@ -259,40 +247,30 @@ private fun PairPage(ui: BridgeUi) {
     val code = ui.pairing.code
     val left = 10 * 60_000L - (now - ui.pairing.issuedAt)
     val clipboard = LocalClipboardManager.current
-    PageFrame("Pair a phone", "Scan the code in the PocketCode app, or pick ${ui.name} under On this Wi-Fi and type the six digits.") {
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            Panel(Modifier.width(340.dp)) {
-                Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(18.dp), contentAlignment = Alignment.Center) {
-                    if (left > 0) Qr(link, Modifier.fillMaxSize())
-                    else Text("Code expired", color = Color(0xFF2E3440), style = MaterialTheme.typography.titleMedium)
-                }
-                Text("Open PocketCode on your phone, tap Add computer and scan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val cs = MaterialTheme.colorScheme
+    PageFrame("Pair a phone", "Scan the code with the PocketCode app, or choose ${ui.name} on the same Wi-Fi and enter the code.") {
+        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            Box(Modifier.size(232.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).border(1.dp, cs.outlineVariant, RoundedCornerShape(10.dp)).padding(16.dp), contentAlignment = Alignment.Center) {
+                if (left > 0) Qr(link, Modifier.fillMaxSize()) else Text("Expired", color = Color(0xFF6E6E76), style = MaterialTheme.typography.bodyMedium)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Panel {
-                    Label("Or type this code")
-                    Text(Pairing.spaced(code), fontFamily = FontFamily.Monospace, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp,
-                        color = if (left > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Lucide.Clock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (left > 0) "Works for ${clock(left)}, and for one phone" else "Expired. Make a new one to pair.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        FilledTonalButton(onClick = { ui.pairing.rotatePairToken(); now = System.currentTimeMillis() }) {
-                            Icon(Lucide.RefreshCw, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("New code")
-                        }
-                    }
-                    if (left in 1..60_000) LinearProgressIndicator(progress = { left / 60_000f }, Modifier.fillMaxWidth())
-                }
-                Panel {
-                    Fact(Lucide.Laptop, "Computer", ui.name)
-                    Fact(Lucide.Globe, "Address", ui.baseUrl) { clipboard.setText(AnnotatedString(ui.baseUrl)) }
-                    Fact(Lucide.Folder, "New sessions start in", ui.dir) { openFolder(File(ui.dir)) }
-                    Fact(Lucide.ShieldCheck, "Key", ui.keyPin.take(8) + "  (the app shows this too; they must match)")
-                    Fact(Lucide.Activity, "Apps", ui.apps.joinToString(", ") { if (it == ClaudeCode.AGENT) "Claude Code" else "OpenCode" }.ifEmpty { "none" })
-                }
-                Hint(Lucide.Smartphone, "The phone and this computer need the same Wi-Fi, or Tailscale on both. To show a session to a friend anywhere, use Sharing.")
+            Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Caption("Pairing code")
+                Text(Pairing.spaced(code), fontFamily = FontFamily.Monospace, fontSize = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = 4.sp,
+                    color = if (left > 0) cs.onSurface else cs.onSurfaceVariant)
+                Text(if (left > 0) "Expires in ${clock(left)} · works for one phone" else "This code has expired.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Btn("New code", Lucide.RefreshCw, Kind.Secondary) { ui.pairing.rotatePairToken(); now = System.currentTimeMillis() }
             }
         }
+        Section("This computer") {
+            Field("Name", ui.name)
+            Sep(); Field("Address", ui.baseUrl, mono = true) { IconBtn(Lucide.Copy, "Copy address") { clipboard.setText(AnnotatedString(ui.baseUrl)) } }
+            Sep(); Field("New sessions in", ui.dir, mono = true) { IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(ui.dir)) } }
+            Sep(); Field("Key", ui.keyPin.take(8), mono = true, note = "Matches the key shown in the app")
+            Sep(); Field("Agents", ui.apps.joinToString(", ") { if (it == ClaudeCode.AGENT) "Claude Code" else "OpenCode" }.ifEmpty { "None" })
+        }
+        Note(Lucide.Smartphone, "Your phone and this computer need to be on the same network, or both on Tailscale. To show a session to someone elsewhere, use Sharing.")
     }
 }
 
@@ -302,28 +280,22 @@ private fun DevicesPage(ui: BridgeUi) {
     LaunchedEffect(Unit) { while (true) { delay(2_000); tick++ } }
     val devices = remember(tick) { ui.pairing.devices.sortedByDescending { it.pairedAt } }
     var revoking by remember { mutableStateOf<Device?>(null) }
-    PageFrame("Paired devices", "Phones that can use this computer. Remove one and it has to pair again.") {
-        if (devices.isEmpty()) Empty(Lucide.Smartphone, "No phones yet", "Pair one from the Pair page.")
-        devices.forEach { d ->
-            Panel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    IconBubble(Lucide.Smartphone)
-                    Column(Modifier.weight(1f)) {
-                        Text(d.name, style = MaterialTheme.typography.titleMedium)
-                        Text("Paired ${ago(runCatching { java.time.Instant.parse(d.pairedAt).toEpochMilli() }.getOrDefault(0))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedButton(onClick = { revoking = d }) { Icon(Lucide.Trash2, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Remove") }
+    PageFrame("Devices", "Phones that can connect to this computer. A removed phone has to pair again.") {
+        Section(null) {
+            if (devices.isEmpty()) Empty("No paired phones", "Pair one from Pair a phone.")
+            devices.forEachIndexed { i, d ->
+                if (i > 0) Sep()
+                ListRow(d.name, "Paired ${ago(runCatching { java.time.Instant.parse(d.pairedAt).toEpochMilli() }.getOrDefault(0))}", leading = { Glyph(Lucide.Smartphone) }) {
+                    Btn("Remove", kind = Kind.Ghost, danger = true) { revoking = d }
                 }
             }
         }
     }
     revoking?.let { d ->
-        AlertDialog(
-            onDismissRequest = { revoking = null },
-            title = { Text("Remove ${d.name}?") }, text = { Text("It loses access to this computer at once. Pair it again to use it.") },
-            confirmButton = { Button(onClick = { ui.pairing.revoke(d.name); event(Style.dim("●") + " Removed ${d.name}"); revoking = null; tick++ }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { revoking = null }) { Text("Cancel") } },
-        )
+        Modal("Remove ${d.name}?", onDismiss = { revoking = null }, actions = {
+            Btn("Cancel", kind = Kind.Secondary) { revoking = null }
+            Btn("Remove", kind = Kind.Primary, danger = true) { ui.pairing.revoke(d.name); event(Style.dim("●") + " Removed ${d.name}"); revoking = null; tick++ }
+        }) { Text("It loses access to this computer immediately.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -336,26 +308,28 @@ private fun SessionsPage(ui: BridgeUi, busy: Map<String, Boolean>, onShare: (Ses
     LaunchedEffect(reload) {
         runCatching { withContext(Dispatchers.IO) { ui.sessions() } }.onSuccess { list = it.sortedByDescending { s -> s.updatedAt }; error = null }.onFailure { error = it.message }
     }
-    PageFrame("Sessions", "Your coding sessions on this computer. Share one to let a friend watch or help over the internet.", actions = {
-        OutlinedTextField(query, { query = it }, placeholder = { Text("Search") }, singleLine = true, modifier = Modifier.width(240.dp))
-        IconButton(onClick = { reload++ }) { Icon(Lucide.RefreshCw, "Refresh") }
+    PageFrame("Sessions", "Coding sessions on this computer. Share one to let someone watch or help.", actions = {
+        Input(query, { query = it }, "Search", Modifier.width(220.dp), Lucide.Search)
+        IconBtn(Lucide.RefreshCw, "Refresh") { reload++ }
     }) {
-        error?.let { Hint(Lucide.TriangleAlert, "Couldn't list sessions: $it") }
-        if (list == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let { Note(Lucide.TriangleAlert, "Couldn't list sessions: $it") }
         val shown = list.orEmpty().filter { query.isBlank() || it.title.contains(query, true) || it.directory.contains(query, true) }.take(80)
-        if (list != null && shown.isEmpty()) Empty(Lucide.MessagesSquare, if (query.isBlank()) "No sessions yet" else "Nothing matches “$query”", "Start one from the phone app.")
-        shown.forEach { s ->
-            val working = busy[s.id] == true
-            Panel(accent = if (working) MaterialTheme.colorScheme.primary else null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (working) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant))
-                    Column(Modifier.weight(1f)) {
-                        Text(s.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(if (working) "Working" else null, File(s.directory).name, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                    IconButton(onClick = { openFolder(File(s.directory)) }) { Icon(Lucide.FolderOpen, "Open folder") }
-                    FilledTonalButton(onClick = { onShare(s) }) { Icon(Lucide.Share2, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Share") }
+        Section(null) {
+            when {
+                list == null && error == null -> Empty("Loading sessions…", "")
+                shown.isEmpty() -> Empty(if (query.isBlank()) "No sessions yet" else "No results for “$query”", if (query.isBlank()) "Start one from the phone app." else "")
+            }
+            shown.forEachIndexed { i, s ->
+                if (i > 0) Sep()
+                val working = busy[s.id] == true
+                ListRow(
+                    s.title.ifBlank { "Untitled" },
+                    listOf(File(s.directory).name, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString("  ·  "),
+                    leading = { Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { Dot(if (working) Green else MaterialTheme.colorScheme.outline) } },
+                    badge = if (working) "Working" else null,
+                ) {
+                    IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(s.directory)) }
+                    Btn("Share", kind = Kind.Secondary) { onShare(s) }
                 }
             }
         }
@@ -372,73 +346,66 @@ private fun SharingPage(ui: BridgeUi, onPick: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    PageFrame("Sharing", "Live links to a session, for anyone you send them to. Each link ends on its own when its time runs out.", actions = {
-        Button(onClick = onPick) { Icon(Lucide.Plus, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Share a session") }
+    val qrOpen = remember { mutableStateMapOf<String, Boolean>() }
+    val cs = MaterialTheme.colorScheme
+    PageFrame("Sharing", "Live links to a session. Each one stops working when its time runs out.", actions = {
+        Btn("New share", Lucide.Plus, Kind.Primary, onClick = onPick)
     }) {
-        if (shares.isNotEmpty()) Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val color = when (state) { Tunnel.State.ON -> Green; Tunnel.State.FAILED -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.primary }
-                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                Column(Modifier.weight(1f)) {
-                    Text(when (state) { Tunnel.State.ON -> "Public link is open"; Tunnel.State.STARTING -> "Opening a public link…"; Tunnel.State.FAILED -> "The public link isn't open"; Tunnel.State.OFF -> "Not shared" },
-                        style = MaterialTheme.typography.titleSmall)
-                    Text(message ?: url ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                }
-                if (state == Tunnel.State.FAILED) FilledTonalButton(onClick = {
-                    scope.launch(Dispatchers.IO) { runCatching { ui.shares.reconnect() } }
-                }) { Text("Reconnect") }
-            }
-            if (state == Tunnel.State.STARTING) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (shares.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Dot(when (state) { Tunnel.State.ON -> Green; Tunnel.State.FAILED -> cs.error; else -> Amber })
+            Text(when (state) { Tunnel.State.ON -> "Public link open"; Tunnel.State.STARTING -> "Opening public link…"; Tunnel.State.FAILED -> "Public link unavailable"; Tunnel.State.OFF -> "Not shared" },
+                style = MaterialTheme.typography.bodyMedium)
+            Text(message ?: url.orEmpty(), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (state == Tunnel.State.FAILED) Btn("Reconnect", Lucide.RefreshCw, Kind.Secondary) { scope.launch(Dispatchers.IO) { runCatching { ui.shares.reconnect() } } }
         }
-        if (shares.isEmpty()) Empty(Lucide.Share2, "Nothing is shared", "Pick a session and choose who can watch or help, for how long, and with an optional PIN.")
+        if (shares.isEmpty()) Section(null) { Empty("Nothing shared", "Pick a session, choose who can watch or help and for how long.") }
         shares.forEach { s ->
-            val link = ui.shares.url(s)
-            Panel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IconBubble(if (s.control) Lucide.Users else Lucide.Eye)
-                    Column(Modifier.weight(1f)) {
-                        Text(s.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Chip(if (s.control) "Can control" else "Watch only", if (s.control) Amber else MaterialTheme.colorScheme.primary)
-                            Chip("⏱ ${clock(s.expiresAt - now)} left", MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (s.pin != null) Chip("PIN ${s.pin}", MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (s.maxViewers != null) Chip("Up to ${s.maxViewers}", MaterialTheme.colorScheme.onSurfaceVariant)
+            // From the collected address, so the card redraws when the tunnel opens or moves.
+            val link = url?.let { "$it/s/${s.token}" }
+            Section(null) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Tag(if (s.control) "Can help" else "Watch only")
+                            if (s.pin != null) Tag("PIN ${s.pin}")
+                            if (s.maxViewers != null) Tag(if (s.maxViewers == 1) "1 viewer" else "Up to ${s.maxViewers}")
                         }
                     }
-                    TextButton(onClick = { ui.shares.extend(s.token, 30) }) { Text("+30 min") }
-                    OutlinedButton(onClick = { ui.shares.stop(s.token) }) { Text("Stop sharing") }
+                    Text(clock(s.expiresAt - now), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Btn("+30 min", kind = Kind.Ghost) { ui.shares.extend(s.token, 30) }
+                    Btn("Stop", kind = Kind.Secondary) { ui.shares.stop(s.token) }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                SelectionContainer(Modifier.weight(1f)) {
-                                    Text(link ?: "Waiting for the public link…", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                IconButton(enabled = link != null, onClick = { clipboard.setText(AnnotatedString(link!!)) }) { Icon(Lucide.Copy, "Copy link", Modifier.size(18.dp)) }
-                                IconButton(enabled = link != null, onClick = { openInBrowser(link!!) }) { Icon(Lucide.ExternalLink, "Open", Modifier.size(18.dp)) }
-                            }
-                        }
-                        Label(if (s.viewers.isEmpty()) "No one is watching yet" else "Watching now (${s.viewers.size})")
-                        s.viewers.forEach { v ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                                    Text(v.name.take(1).uppercase(), style = MaterialTheme.typography.labelLarge)
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(v.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text("joined ${ago(v.since)} · ${v.from}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { ui.shares.kick(v.id) }) { Icon(Lucide.UserX, "Remove ${v.name}", Modifier.size(18.dp)) }
-                            }
-                        }
+                Sep()
+                Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SelectionContainer(Modifier.weight(1f)) {
+                        Text(link ?: "Waiting for the public link…", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                            color = if (link != null) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (link != null) Box(Modifier.size(132.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).padding(10.dp)) { Qr(link, Modifier.fillMaxSize()) }
+                    if (link != null) {
+                        IconBtn(Lucide.Copy, "Copy link") { clipboard.setText(AnnotatedString(link)) }
+                        IconBtn(Lucide.QrCode, "QR code") { qrOpen[s.token] = qrOpen[s.token] != true }
+                        IconBtn(Lucide.ExternalLink, "Open in browser") { openInBrowser(link) }
+                    }
+                }
+                if (link != null && qrOpen[s.token] == true) {
+                    Sep()
+                    Box(Modifier.padding(16.dp).size(148.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(10.dp)) { Qr(link, Modifier.fillMaxSize()) }
+                }
+                Sep()
+                if (s.viewers.isEmpty()) Text("No one is watching yet", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                s.viewers.forEachIndexed { i, v ->
+                    if (i > 0) Sep()
+                    ListRow(v.name, "Joined ${ago(v.since)}  ·  ${v.from}", leading = {
+                        Box(Modifier.size(24.dp).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                            Text(v.name.take(1).uppercase(), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }) { Btn("Remove", kind = Kind.Ghost, danger = true) { ui.shares.kick(v.id) } }
                 }
             }
         }
-        Hint(Lucide.Lock, "Anyone with a link can see that session's messages, commands and file changes while it's shared: secrets in them too. " +
-            "Links go through Cloudflare's free quick tunnel; your phone's own connection is never exposed.")
+        Note(Lucide.Lock, "Anyone with a link sees that session's messages, commands and file changes while it's shared, including any secrets in them. " +
+            "Links go through a Cloudflare quick tunnel; the connection your phone uses is never exposed.")
     }
 }
 
@@ -448,15 +415,16 @@ private fun ActivityPage(ui: BridgeUi) {
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size - 1) }
-    PageFrame("Activity", "What the bridge has been doing since it started.", scroll = false, actions = {
-        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) }) { Icon(Lucide.Copy, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Copy") }
-        OutlinedButton(onClick = { openFolder(ui.home) }) { Icon(Lucide.FolderOpen, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text("Logs folder") }
+    val cs = MaterialTheme.colorScheme
+    PageFrame("Activity", "What the bridge has done since it started.", scroll = false, actions = {
+        Btn("Copy", Lucide.Copy, Kind.Secondary) { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) }
+        Btn("Open folder", Lucide.FolderOpen, Kind.Secondary) { openFolder(ui.home) }
     }) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-            if (lines.isEmpty()) Empty(Lucide.ScrollText, "Quiet so far", "Pairings, viewers and errors show up here.")
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(8.dp)).background(cs.surfaceContainerLow)) {
+            if (lines.isEmpty()) Empty("Nothing yet", "Pairings, viewers and errors appear here.")
             else SelectionContainer {
-                LazyColumn(state = listState, modifier = Modifier.padding(16.dp)) {
-                    items(lines) { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
+                LazyColumn(state = listState, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 20.sp, color = cs.onSurface) }
                 }
             }
         }
@@ -471,40 +439,34 @@ private fun SettingsPage(ui: BridgeUi) {
     var update by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    PageFrame("Settings", "How the bridge looks and behaves on this computer.") {
-        Panel {
-            Label("Appearance")
-            SingleChoiceSegmentedButtonRow {
-                listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (id, label) ->
-                    SegmentedButton(s.theme == id, { ui.settings.update { it.copy(theme = id) } }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
+    PageFrame("Settings", "How the bridge looks and runs on this computer.") {
+        Section("Appearance") {
+            ListRow("Theme", null) {
+                Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), s.theme) { id -> ui.settings.update { it.copy(theme = id) } }
+            }
+        }
+        Section("General") {
+            ListRow("Keep running when closed", if (isTraySupported) "Stays in the tray so your phone stays connected." else "This desktop has no tray, so closing the window stops the bridge.") {
+                Toggle(s.closeToTray && isTraySupported, isTraySupported) { on -> ui.settings.update { it.copy(closeToTray = on) } }
+            }
+            Sep()
+            ListRow("Start at login", autostartError ?: if (Autostart.program == null) "Available in the installed bridge." else "Starts in the tray, ready for your phone.") {
+                Toggle(autostart, Autostart.program != null) { on ->
+                    runCatching { Autostart.set(on, ui.dir) }.onSuccess { autostart = on; autostartError = null }.onFailure { autostartError = it.message }
                 }
             }
         }
-        Panel {
-            Toggle("Keep running when the window closes", if (isTraySupported) "The bridge stays in the tray so your phone stays connected." else "This desktop has no tray, so closing the window stops the bridge.",
-                s.closeToTray && isTraySupported, enabled = isTraySupported) { on -> ui.settings.update { it.copy(closeToTray = on) } }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Toggle("Start when I log in", autostartError ?: if (Autostart.program == null) "Works with the installed bridge." else "Starts minimized, ready for your phone.",
-                autostart, enabled = Autostart.program != null) { on ->
-                runCatching { Autostart.set(on, ui.dir) }.onSuccess { autostart = on; autostartError = null }.onFailure { autostartError = it.message }
+        Section("Sharing") {
+            ListRow("Default link length", "Used when you create a new share.") {
+                Segmented(listOf(15, 60, 240, 1440).map { it to minutes(it) }, s.shareMinutes) { m -> ui.settings.update { it.copy(shareMinutes = m) } }
             }
         }
-        Panel {
-            Label("New share links last")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(15, 60, 240, 1440).forEach { m -> FilterChip(s.shareMinutes == m, { ui.settings.update { it.copy(shareMinutes = m) } }, label = { Text(minutes(m)) }) }
-            }
-        }
-        Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("PocketCode bridge $VERSION", style = MaterialTheme.typography.titleSmall)
-                    Text(update ?: "Pairing keys and settings are in ${ui.home.path}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                OutlinedButton(enabled = !checking, onClick = {
+        Section("About") {
+            ListRow("PocketCode bridge $VERSION", update ?: "Data in ${ui.home.path}") {
+                Btn(if (checking) "Checking…" else "Check for updates", kind = Kind.Secondary, enabled = !checking) {
                     checking = true
                     scope.launch { update = withContext(Dispatchers.IO) { latestRelease() }; checking = false }
-                }) { Icon(Lucide.Download, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text(if (checking) "Checking…" else "Check for updates") }
+                }
             }
         }
     }
@@ -516,121 +478,242 @@ private fun ShareDialog(ui: BridgeUi, session: SessionInfo, onDismiss: () -> Uni
     var control by remember { mutableStateOf(false) }
     var minutes by remember { mutableStateOf(defaults.shareMinutes) }
     var pin by remember { mutableStateOf("") }
-    var max by remember { mutableStateOf<Int?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Lucide.Share2, null) },
-        title = { Text("Share “${session.title.ifBlank { "Untitled" }}”") },
-        text = {
-            Column(Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Label("They can")
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        SegmentedButton(!control, { control = false }, SegmentedButtonDefaults.itemShape(0, 2), icon = { Icon(Lucide.Eye, null, Modifier.size(16.dp)) }) { Text("Watch only") }
-                        SegmentedButton(control, { control = true }, SegmentedButtonDefaults.itemShape(1, 2), icon = { Icon(Lucide.Users, null, Modifier.size(16.dp)) }) { Text("Watch and help") }
-                    }
-                    Text(if (control) "They can send messages, stop a turn and allow or reject commands (never “always allow”)." else "They see the chat, commands and file changes live, and can't change anything.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Label("For")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(15, 60, 240, 1440).forEach { m -> FilterChip(minutes == m, { minutes = m }, label = { Text(minutes(m)) }) }
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Label("Viewers")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1 to "Just one", 5 to "Up to 5", null to "No limit").forEach { (n, l) -> FilterChip(max == n, { max = n }, label = { Text(l) }) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(pin, { v -> pin = v.filter(Char::isDigit).take(8) }, label = { Text("PIN (optional)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { pin = Pairing.newCode().take(4) }) { Text("Make one") }
-                }
-                Hint(Lucide.TriangleAlert, "Anyone with the link sees what this session shows, including any secrets in it.")
-            }
-        },
-        confirmButton = {
-            Button(onClick = { ui.shares.create(session.id, session.title, control, minutes, pin.takeIf { it.length >= 4 }, max); onShared() }) { Text("Share") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-// ——— Pieces ———
-
-@Composable
-private fun Panel(modifier: Modifier = Modifier, accent: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    var max by remember { mutableStateOf(0) }
     val cs = MaterialTheme.colorScheme
-    Surface(
-        color = accent?.copy(alpha = 0.08f)?.let { androidx.compose.ui.graphics.lerp(cs.surfaceContainerLow, it, 0.6f) } ?: cs.surfaceContainerLow,
-        shape = RoundedCornerShape(22.dp),
-        modifier = modifier.fillMaxWidth().then(if (accent != null) Modifier.border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(22.dp)) else Modifier),
-    ) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content) }
+    Modal("Share session", session.title.ifBlank { "Untitled" }, onDismiss = onDismiss, actions = {
+        Btn("Cancel", kind = Kind.Secondary, onClick = onDismiss)
+        Btn("Create link", kind = Kind.Primary) { ui.shares.create(session.id, session.title, control, minutes, pin.takeIf { it.length >= 4 }, max.takeIf { it > 0 }); onShared() }
+    }) {
+        FormRow("Access", if (control) "Can send messages, stop a turn, and allow or reject commands once." else "Sees the chat, commands and file changes live. Can't change anything.") {
+            Segmented(listOf(false to "Watch only", true to "Can help"), control) { control = it }
+        }
+        FormRow("Expires after", null) { Segmented(listOf(15, 60, 240, 1440).map { it to minutes(it) }, minutes) { minutes = it } }
+        FormRow("Viewers", null) { Segmented(listOf(1 to "One", 5 to "Up to 5", 0 to "Unlimited"), max) { max = it } }
+        FormRow("PIN", "Optional, 4 to 8 digits.") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Input(pin, { v -> pin = v.filter(Char::isDigit).take(8) }, "None", Modifier.width(140.dp))
+                Btn("Generate", kind = Kind.Ghost) { pin = Pairing.newCode().take(4) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            Icon(Lucide.TriangleAlert, null, Modifier.size(14.dp).padding(top = 2.dp), tint = cs.onSurfaceVariant)
+            Text("Anyone with the link sees what this session shows, including secrets.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
+// ——— Building blocks ———
+
+private enum class Kind { Primary, Secondary, Ghost }
+
+@Composable
+private fun Btn(text: String, icon: ImageVector? = null, kind: Kind = Kind.Secondary, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(6.dp)
+    val (bg, fg) = when (kind) {
+        Kind.Primary -> (if (danger) cs.error else cs.primary).let { if (hovered) it.copy(alpha = 0.88f) else it } to (if (danger) Color.White else cs.onPrimary)
+        Kind.Secondary -> (if (hovered) cs.surfaceContainer else cs.background) to (if (danger) cs.error else cs.onSurface)
+        Kind.Ghost -> (if (hovered) cs.surfaceContainer else Color.Transparent) to (if (danger) cs.error else cs.onSurface)
+    }
+    Row(
+        Modifier.height(32.dp).clip(shape).background(bg)
+            .then(if (kind == Kind.Secondary) Modifier.border(1.dp, cs.outlineVariant, shape) else Modifier)
+            .hoverable(hover).clickable(enabled = enabled, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val c = if (enabled) fg else fg.copy(alpha = 0.45f)
+        if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = c)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = c, maxLines = 1)
+    }
 }
 
 @Composable
-private fun Label(text: String) = Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun IconBtn(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)).background(if (hovered) cs.surfaceContainer else Color.Transparent)
+            .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, description, Modifier.size(15.dp), tint = if (hovered) cs.onSurface else cs.onSurfaceVariant) }
+}
 
 @Composable
-private fun Fact(icon: ImageVector, label: String, value: String, onClick: (() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(170.dp))
-        SelectionContainer(Modifier.weight(1f)) { Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        if (onClick != null) IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
-            Icon(if (icon == Lucide.Folder) Lucide.FolderOpen else Lucide.Copy, null, Modifier.size(16.dp))
+private fun NavItem(icon: ImageVector, label: String, selected: Boolean, badge: String?, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(6.dp))
+            .background(if (selected) cs.surfaceContainerHigh else if (hovered) cs.surfaceContainer else Color.Transparent)
+            .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = if (selected) cs.onSurface else cs.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) cs.onSurface else cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (badge != null) Text(badge, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+    }
+}
+
+/** A titled group of rows in a thin outlined box. */
+@Composable
+private fun Section(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (title != null) Caption(title)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)), content = content)
+    }
+}
+
+@Composable
+private fun Sep() = HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+@Composable
+private fun ListRow(title: String, subtitle: String?, leading: (@Composable () -> Unit)? = null, badge: String? = null, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        leading?.invoke()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (badge != null) Tag(badge, Green)
+            }
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), content = trailing)
+    }
+}
+
+/** A label and its value, for facts about this computer. */
+@Composable
+private fun Field(label: String, value: String, mono: Boolean = false, note: String? = null, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(160.dp))
+        SelectionContainer(Modifier.weight(1f)) {
+            Text(value, style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp) else MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
+        Row(content = trailing)
+    }
+}
+
+@Composable
+private fun FormRow(label: String, help: String?, control: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        control()
+        if (help != null) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.height(32.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        options.forEach { (value, label) ->
+            val on = value == selected
+            Box(
+                Modifier.fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (on) cs.background else Color.Transparent)
+                    .then(if (on) Modifier.border(1.dp, cs.outlineVariant, RoundedCornerShape(4.dp)) else Modifier)
+                    .clickable { onSelect(value) }.pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) cs.onSurface else cs.onSurfaceVariant) }
         }
     }
 }
 
 @Composable
-private fun Hint(icon: ImageVector, text: String) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)).padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Input(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    val cs = MaterialTheme.colorScheme
+    BasicTextField(
+        value, onChange, singleLine = true, cursorBrush = SolidColor(cs.onSurface),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+        modifier = modifier.height(32.dp),
+        decorationBox = { field ->
+            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(6.dp)).background(cs.background).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    field()
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Toggle(on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Switch(
+        on, onChange, enabled = enabled, modifier = Modifier.scale(0.72f),
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = cs.primary, checkedThumbColor = cs.onPrimary, checkedBorderColor = cs.primary,
+            uncheckedTrackColor = cs.surfaceContainerHigh, uncheckedThumbColor = cs.onSurfaceVariant, uncheckedBorderColor = cs.outlineVariant,
+        ),
+    )
+}
+
+@Composable
+private fun Modal(title: String, subtitle: String? = null, onDismiss: () -> Unit, actions: @Composable RowScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(color = cs.background, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, cs.outlineVariant), shadowElevation = 16.dp, modifier = Modifier.width(460.dp)) {
+            Column {
+                Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconBtn(Lucide.X, "Close", onDismiss)
+                }
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
+                Sep()
+                Row(Modifier.fillMaxWidth().background(cs.surfaceContainerLow).padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), content = actions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Caption(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun Note(icon: ImageVector, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Icon(icon, null, Modifier.padding(top = 2.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun Empty(icon: ImageVector, title: String, text: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        IconBubble(icon, 56.dp)
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Empty(title: String, text: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun IconBubble(icon: ImageVector, size: androidx.compose.ui.unit.Dp = 44.dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(size / 3)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(size / 2), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-    }
+private fun Glyph(icon: ImageVector) = Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun Tag(text: String, tone: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = tone,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(tone.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp))
 }
 
 @Composable
-private fun Chip(text: String, color: Color) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = color,
-        modifier = Modifier.clip(CircleShape).border(1.dp, color.copy(alpha = 0.45f), CircleShape).padding(horizontal = 10.dp, vertical = 3.dp))
-}
+private fun Dot(color: Color) = Box(Modifier.size(7.dp).clip(CircleShape).background(color))
 
 @Composable
-private fun Toggle(title: String, text: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(on, onChange, enabled = enabled)
-    }
-}
-
-@Composable
-private fun Logo(size: androidx.compose.ui.unit.Dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(size / 3.5f)).background(Brush.linearGradient(listOf(Color(0xFF88C0D0), Color(0xFFB48EAD)))), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(width = size / 8, height = size / 2).clip(RoundedCornerShape(2.dp)).background(Color(0xFF0B0D12)))
+private fun Mark(size: Dp) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(cs.onSurface), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = size / 7, height = size / 2).background(cs.background))
     }
 }
 
@@ -640,45 +723,52 @@ private fun Qr(text: String, modifier: Modifier) {
     Canvas(modifier) {
         val cell = minOf(size.width, size.height) / m.width
         val x0 = (size.width - cell * m.width) / 2; val y0 = (size.height - cell * m.height) / 2
-        for (y in 0 until m.height) for (x in 0 until m.width) if (m[x, y]) drawRect(Color(0xFF0B0D12), Offset(x0 + x * cell, y0 + y * cell), Size(cell + 0.5f, cell + 0.5f))
+        for (y in 0 until m.height) for (x in 0 until m.width) if (m[x, y]) drawRect(Color(0xFF111113), Offset(x0 + x * cell, y0 + y * cell), Size(cell + 0.5f, cell + 0.5f))
     }
 }
 
-/** The tray and window icon: the app's gradient square with its cursor bar. */
+/** The tray and window icon: a dark rounded square with a cursor bar. */
 private val AppIcon: ImageVector = ImageVector.Builder("PocketCode", 32.dp, 32.dp, 32f, 32f).apply {
-    path(fill = Brush.linearGradient(listOf(Color(0xFF88C0D0), Color(0xFFB48EAD)), Offset(0f, 0f), Offset(32f, 32f))) {
-        moveTo(9f, 0f); lineTo(23f, 0f); quadTo(32f, 0f, 32f, 9f); lineTo(32f, 23f); quadTo(32f, 32f, 23f, 32f)
-        lineTo(9f, 32f); quadTo(0f, 32f, 0f, 23f); lineTo(0f, 9f); quadTo(0f, 0f, 9f, 0f); close()
+    path(fill = SolidColor(Color(0xFF18181B))) {
+        moveTo(8f, 0f); lineTo(24f, 0f); quadTo(32f, 0f, 32f, 8f); lineTo(32f, 24f); quadTo(32f, 32f, 24f, 32f)
+        lineTo(8f, 32f); quadTo(0f, 32f, 0f, 24f); lineTo(0f, 8f); quadTo(0f, 0f, 8f, 0f); close()
     }
-    path(fill = SolidColor(Color(0xFF0B0D12))) { moveTo(14f, 8f); lineTo(18f, 8f); lineTo(18f, 24f); lineTo(14f, 24f); close() }
+    path(fill = SolidColor(Color.White)) { moveTo(14f, 8f); lineTo(18f, 8f); lineTo(18f, 24f); lineTo(14f, 24f); close() }
 }.build()
 
-private val Green = Color(0xFFA3BE8C)
+private val Green = Color(0xFF30A46C)
 private val Amber = Color(0xFFD9A84E)
 
-internal val NordDark: ColorScheme = darkColorScheme(
-    primary = Color(0xFF88C0D0), onPrimary = Color(0xFF242933), primaryContainer = Color(0xFF1F3A45), onPrimaryContainer = Color(0xFFB3ECFC),
-    secondary = Color(0xFF81A1C1), onSecondary = Color(0xFF242933), secondaryContainer = Color(0xFF263445), onSecondaryContainer = Color(0xFFCEE5FF),
-    tertiary = Color(0xFFB48EAD), background = Color(0xFF0B0D12), onBackground = Color(0xFFE5E9F0), surface = Color(0xFF0B0D12), onSurface = Color(0xFFE5E9F0),
-    onSurfaceVariant = Color(0xFF9AA4B5), outline = Color(0xFF5E6A7E), outlineVariant = Color(0xFF2A3142), error = Color(0xFFBF616A),
-    surfaceContainerLowest = Color(0xFF07080C), surfaceContainerLow = Color(0xFF13161D), surfaceContainer = Color(0xFF181C25),
-    surfaceContainerHigh = Color(0xFF1E2330), surfaceContainerHighest = Color(0xFF262C3A),
+internal val DarkColors: ColorScheme = darkColorScheme(
+    primary = Color(0xFFEDEDEF), onPrimary = Color(0xFF0B0B0C),
+    background = Color(0xFF0B0B0C), onBackground = Color(0xFFEDEDEF), surface = Color(0xFF0B0B0C), onSurface = Color(0xFFEDEDEF),
+    onSurfaceVariant = Color(0xFF8B8B93), outline = Color(0xFF4A4A50), outlineVariant = Color(0xFF232326), error = Color(0xFFE5484D),
+    surfaceContainerLowest = Color(0xFF0B0B0C), surfaceContainerLow = Color(0xFF101012), surfaceContainer = Color(0xFF18181B),
+    surfaceContainerHigh = Color(0xFF1F1F23), surfaceContainerHighest = Color(0xFF26262B),
 )
 
-internal val NordLight: ColorScheme = lightColorScheme(
-    primary = Color(0xFF3B6E8F), onPrimary = Color.White, primaryContainer = Color(0xFFD3E6F2), onPrimaryContainer = Color(0xFF0F2D3F),
-    secondary = Color(0xFF5E81AC), secondaryContainer = Color(0xFFDCE4F0), onSecondaryContainer = Color(0xFF1C2B40), tertiary = Color(0xFF7B5A8A),
-    background = Color(0xFFECEFF4), onBackground = Color(0xFF2E3440), surface = Color(0xFFECEFF4), onSurface = Color(0xFF2E3440),
-    onSurfaceVariant = Color(0xFF4C566A), outline = Color(0xFF7B88A1), outlineVariant = Color(0xFFD0D6E0), error = Color(0xFFB0464F),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF6F7FA), surfaceContainer = Color(0xFFE5E9F0),
-    surfaceContainerHigh = Color(0xFFDFE4EC), surfaceContainerHighest = Color(0xFFD8DEE9),
+internal val LightColors: ColorScheme = lightColorScheme(
+    primary = Color(0xFF111113), onPrimary = Color.White,
+    background = Color.White, onBackground = Color(0xFF111113), surface = Color.White, onSurface = Color(0xFF111113),
+    onSurfaceVariant = Color(0xFF6E6E76), outline = Color(0xFFBDBDC4), outlineVariant = Color(0xFFE7E7EA), error = Color(0xFFDC3E42),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFAFAFA), surfaceContainer = Color(0xFFF2F2F3),
+    surfaceContainerHigh = Color(0xFFEBEBED), surfaceContainerHighest = Color(0xFFE3E3E6),
 )
+
+private val Type = Typography().let { t ->
+    fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) = TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
+    t.copy(
+        titleLarge = s(20, FontWeight.SemiBold, 28), titleMedium = s(15, FontWeight.SemiBold), titleSmall = s(14, FontWeight.Medium),
+        bodyLarge = s(14), bodyMedium = s(13, line = 20), bodySmall = s(12, line = 18),
+        labelLarge = s(13, FontWeight.Medium), labelMedium = s(12, FontWeight.Medium), labelSmall = s(11, FontWeight.Medium, 16),
+    )
+}
 
 // ——— Helpers ———
 
 private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
-    return if (s >= 3600) "${s / 3600}h ${s % 3600 / 60}m" else "${s / 60}:${"%02d".format(s % 60)}"
+    return if (s >= 3600) "${s / 3600}h ${"%02d".format(s % 3600 / 60)}m" else "${s / 60}:${"%02d".format(s % 60)}"
 }
 
 private fun minutes(m: Int) = if (m < 60) "$m min" else if (m < 1440) "${m / 60} hour${if (m >= 120) "s" else ""}" else "${m / 1440} day"
@@ -706,5 +796,5 @@ private fun latestRelease(): String = runCatching {
     )
     if (r.statusCode() == 404) return@runCatching "No releases published yet. You're on $VERSION."
     val tag = Regex("\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"").find(r.body())?.groupValues?.get(1) ?: error("GitHub didn't say")
-    if (tag == VERSION) "You're on the latest version ($VERSION)." else "Version $tag is out (you have $VERSION): github.com/sammyZi/PocketCode/releases"
+    if (tag == VERSION) "You're on the latest version ($VERSION)." else "Version $tag is available (you have $VERSION): github.com/sammyZi/PocketCode/releases"
 }.getOrElse { "Couldn't check: ${it.message}" }
