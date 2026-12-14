@@ -474,13 +474,13 @@ private fun FolderHeader(
             if (waiting > 0) "$waiting waiting" else "$working working", style = MaterialTheme.typography.labelMedium, color = cs.surface,
             modifier = Modifier.clip(CircleShape).background(accent).padding(horizontal = 8.dp, vertical = 2.dp),
         )
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+            modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
         // Start a session in this project, without picking its folder again.
         if (onNew != null) Box(
             Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onNew).semantics { contentDescription = "New session in $name" },
             contentAlignment = Alignment.Center,
         ) { Icon(rememberVectorPainter(Lucide.Plus), null, Modifier.size(18.dp), tint = tint) }
-        Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
-            modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
         Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
     }
 }
