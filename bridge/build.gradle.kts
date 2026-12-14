@@ -83,3 +83,6 @@ val jpackage by tasks.registering(Exec::class) {
         }
     }
 }
+
+// The phone app's fonts, so the window looks like the app (one copy, in the app's res/font).
+tasks.processResources { from("../app/src/main/res/font") { into("fonts") } }

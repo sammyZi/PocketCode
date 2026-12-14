@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -106,6 +107,21 @@ private val NordDark = darkColorScheme(
     surfaceContainerHigh = Color(0xFF1B1F27),
     surfaceContainerHighest = Color(0xFF242933),
 )
+
+/**
+ * Nord's aurora and frost accents, for colour that means something: each project gets one, and status reads at a
+ * glance (green working, yellow waiting on you). Light theme uses deeper shades so they hold up on pale grey.
+ */
+object Aurora {
+    private val dark = listOf(0xFF88C0D0, 0xFFA3BE8C, 0xFFD08770, 0xFFB48EAD, 0xFF8FBCBB, 0xFFEBCB8B, 0xFF81A1C1, 0xFFBF616A).map(::Color)
+    private val light = listOf(0xFF3F7F94, 0xFF5E7F45, 0xFFB0603F, 0xFF8A5F84, 0xFF3F8A87, 0xFF9A7A22, 0xFF4F6F96, 0xFFA8434E).map(::Color)
+    private val isDark @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    /** The same colour for a project every time, on every screen. */
+    @Composable fun of(key: String): Color = (if (isDark) dark else light)[Math.floorMod(key.lowercase().hashCode(), dark.size)]
+    val working @Composable get() = if (isDark) Color(0xFFA3BE8C) else Color(0xFF4F7A3A)
+    val waiting @Composable get() = if (isDark) Color(0xFFEBCB8B) else Color(0xFF94701A)
+}
 
 @OptIn(ExperimentalTextApi::class)
 private fun variable(res: Int, vararg weights: FontWeight) = FontFamily(

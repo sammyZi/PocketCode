@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -285,7 +286,7 @@ private fun PairPage(ui: BridgeUi) {
             }
             Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Caption("Pairing code")
-                Text(Pairing.spaced(code), fontFamily = FontFamily.Monospace, fontSize = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = 4.sp,
+                Text(Pairing.spaced(code), fontFamily = Mono, fontSize = 36.sp, fontWeight = FontWeight.Medium, letterSpacing = 4.sp,
                     color = if (left > 0) cs.onSurface else cs.onSurfaceVariant)
                 Text(if (left > 0) "Expires in ${clock(left)} · works for one phone" else "This code has expired.",
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
@@ -356,7 +357,13 @@ private fun SessionsPage(ui: BridgeUi, busy: Map<String, Boolean>, onShare: (Ses
                 ListRow(
                     s.title.ifBlank { "Untitled" },
                     listOf(File(s.directory).name, ago(s.updatedAt), if (s.agent == ClaudeCode.AGENT) "Claude Code" else "OpenCode").joinToString("  ·  "),
-                    leading = { Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { Dot(if (working) Green else MaterialTheme.colorScheme.outline) } },
+                    leading = {
+                        // The project's colour, the same one the phone gives it; green while it works.
+                        val tint = if (working) Green else projectColor(File(s.directory).name.ifBlank { s.directory })
+                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
+                            Text(s.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", color = tint, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                    },
                     badge = if (working) "Working" else null,
                 ) {
                     IconBtn(Lucide.FolderOpen, "Open folder") { openFolder(File(s.directory)) }
@@ -403,14 +410,14 @@ private fun SharingPage(ui: BridgeUi, onPick: () -> Unit) {
                             if (s.maxViewers != null) Tag(if (s.maxViewers == 1) "1 viewer" else "Up to ${s.maxViewers}")
                         }
                     }
-                    Text(clock(s.expiresAt - now), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Text(clock(s.expiresAt - now), fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                     Btn("+30 min", kind = Kind.Ghost) { ui.shares.extend(s.token, 30) }
                     Btn("Stop", kind = Kind.Secondary) { ui.shares.stop(s.token) }
                 }
                 Sep()
                 Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     SelectionContainer(Modifier.weight(1f)) {
-                        Text(link ?: "Waiting for the public link…", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                        Text(link ?: "Waiting for the public link…", fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
                             color = if (link != null) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (link != null) {
@@ -462,7 +469,7 @@ private fun ActivityPage(ui: BridgeUi) {
             if (lines.isEmpty()) Empty("Nothing yet", "Pairings, viewers and errors appear here.")
             else SelectionContainer {
                 LazyColumn(state = listState, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 22.sp, color = cs.onSurface) }
+                    items(lines) { Text(it, fontFamily = Mono, fontSize = 13.sp, lineHeight = 22.sp, color = cs.onSurface) }
                 }
             }
         }
@@ -630,7 +637,7 @@ private fun Field(label: String, value: String, mono: Boolean = false, note: Str
     Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(160.dp))
         SelectionContainer(Modifier.weight(1f)) {
-            Text(value, style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp) else MaterialTheme.typography.bodyMedium,
+            Text(value, style = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono, fontSize = 14.sp) else MaterialTheme.typography.bodyMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
@@ -774,27 +781,47 @@ private val AppIcon: ImageVector = ImageVector.Builder("PocketCode", 32.dp, 32.d
     path(fill = SolidColor(Color.White)) { moveTo(14f, 8f); lineTo(18f, 8f); lineTo(18f, 24f); lineTo(14f, 24f); close() }
 }.build()
 
-private val Green = Color(0xFF30A46C)
-private val Amber = Color(0xFFD9A84E)
+// The phone app's colours: Nord, with its aurora green and yellow for status (deeper shades on the light theme).
+private val isDark @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
+private val Green @Composable get() = if (isDark) Color(0xFFA3BE8C) else Color(0xFF4F7A3A)
+/** Same list and order as the phone's Aurora.of, so a project has one colour on both. */
+@Composable
+private fun projectColor(key: String): Color {
+    val dark = listOf(0xFF88C0D0, 0xFFA3BE8C, 0xFFD08770, 0xFFB48EAD, 0xFF8FBCBB, 0xFFEBCB8B, 0xFF81A1C1, 0xFFBF616A)
+    val light = listOf(0xFF3F7F94, 0xFF5E7F45, 0xFFB0603F, 0xFF8A5F84, 0xFF3F8A87, 0xFF9A7A22, 0xFF4F6F96, 0xFFA8434E)
+    return Color((if (isDark) dark else light)[Math.floorMod(key.lowercase().hashCode(), dark.size)])
+}
+private val Amber @Composable get() = if (isDark) Color(0xFFEBCB8B) else Color(0xFF94701A)
 
 internal val DarkColors: ColorScheme = darkColorScheme(
-    primary = Color(0xFFEDEDEF), onPrimary = Color(0xFF0B0B0C),
-    background = Color(0xFF0B0B0C), onBackground = Color(0xFFEDEDEF), surface = Color(0xFF0B0B0C), onSurface = Color(0xFFEDEDEF),
-    onSurfaceVariant = Color(0xFF8B8B93), outline = Color(0xFF4A4A50), outlineVariant = Color(0xFF232326), error = Color(0xFFE5484D),
-    surfaceContainerLowest = Color(0xFF0B0B0C), surfaceContainerLow = Color(0xFF101012), surfaceContainer = Color(0xFF18181B),
-    surfaceContainerHigh = Color(0xFF1F1F23), surfaceContainerHighest = Color(0xFF26262B),
+    primary = Color(0xFF88C0D0), onPrimary = Color(0xFF242933), primaryContainer = Color(0xFF1F3A45), onPrimaryContainer = Color(0xFFB3ECFC),
+    background = Color(0xFF000000), onBackground = Color(0xFFECEFF4), surface = Color(0xFF000000), onSurface = Color(0xFFECEFF4),
+    onSurfaceVariant = Color(0xFFA9B2C3), outline = Color(0xFF4C566A), outlineVariant = Color(0xFF262B35), error = Color(0xFFBF616A),
+    surfaceContainerLowest = Color(0xFF000000), surfaceContainerLow = Color(0xFF0C0E12), surfaceContainer = Color(0xFF13161C),
+    surfaceContainerHigh = Color(0xFF1B1F27), surfaceContainerHighest = Color(0xFF242933),
 )
 
 internal val LightColors: ColorScheme = lightColorScheme(
-    primary = Color(0xFF111113), onPrimary = Color.White,
-    background = Color.White, onBackground = Color(0xFF111113), surface = Color.White, onSurface = Color(0xFF111113),
-    onSurfaceVariant = Color(0xFF6E6E76), outline = Color(0xFFBDBDC4), outlineVariant = Color(0xFFE7E7EA), error = Color(0xFFDC3E42),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFAFAFA), surfaceContainer = Color(0xFFF2F2F3),
-    surfaceContainerHigh = Color(0xFFEBEBED), surfaceContainerHighest = Color(0xFFE3E3E6),
+    primary = Color(0xFF5E81AC), onPrimary = Color.White, primaryContainer = Color(0xFFD2E4FF), onPrimaryContainer = Color(0xFF234970),
+    background = Color(0xFFECEFF4), onBackground = Color(0xFF2E3440), surface = Color(0xFFECEFF4), onSurface = Color(0xFF2E3440),
+    onSurfaceVariant = Color(0xFF4C566A), outline = Color(0xFF7B88A1), outlineVariant = Color(0xFFD8DEE9), error = Color(0xFFBF616A),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFE5E9F0), surfaceContainer = Color(0xFFDFE4EC),
+    surfaceContainerHigh = Color(0xFFD8DEE9), surfaceContainerHighest = Color(0xFFCFD6E3),
 )
 
+/** The phone app's fonts, Plus Jakarta Sans and Geist Mono (SIL OFL), from the app's own font folder. */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun variable(file: String, vararg weights: FontWeight): FontFamily {
+    val data = BridgeUi::class.java.getResourceAsStream("/fonts/$file")?.use { it.readBytes() } ?: return FontFamily.Default
+    return FontFamily(weights.map { w ->
+        androidx.compose.ui.text.platform.Font("$file-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+    })
+}
+private val Sans = variable("plus_jakarta_sans.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
+internal val Mono = variable("geist_mono.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+
 private val Type = Typography().let { t ->
-    fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) = TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
+    fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) = TextStyle(fontFamily = Sans, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
     t.copy(
         titleLarge = s(24, FontWeight.SemiBold, 32), titleMedium = s(18, FontWeight.SemiBold), titleSmall = s(16, FontWeight.Medium),
         bodyLarge = s(16), bodyMedium = s(15, line = 22), bodySmall = s(14, line = 20),

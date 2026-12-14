@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
@@ -449,7 +450,8 @@ private fun FolderHeader(
     val cs = MaterialTheme.colorScheme
     val shape = if (open) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp)
     // A project with something running (or waiting on you) stands out even folded: tinted, outlined, and says how many.
-    val accent = when { waiting > 0 -> cs.tertiary; working > 0 -> cs.primary; else -> null }
+    val accent = when { waiting > 0 -> Aurora.waiting; working > 0 -> Aurora.working; else -> null }
+    val tint = if (pin) cs.primary else Aurora.of(name)
     Row(
         modifier.padding(start = Space.s, end = Space.s, top = Space.m).fillMaxWidth().clip(shape)
             .background(accent?.copy(alpha = 0.14f)?.compositeOver(cs.surfaceContainerLow) ?: cs.surfaceContainerLow)
@@ -458,8 +460,10 @@ private fun FolderHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Icon(rememberVectorPainter(if (pin) Lucide.Pin else Lucide.Folder), null, Modifier.size(18.dp), tint = accent ?: cs.primary)
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (accent != null) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Icon(rememberVectorPainter(if (pin) Lucide.Pin else Lucide.Folder), null, Modifier.size(16.dp), tint = tint)
+        }
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (accent != null) Text(
             if (waiting > 0) "$waiting waiting" else "$working working", style = MaterialTheme.typography.labelMedium, color = cs.surface,
             modifier = Modifier.clip(CircleShape).background(accent).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -522,18 +526,28 @@ private fun SessionRow(r: Row, marks: Marks, showBridge: Boolean, showApp: Boole
                 busy -> "Working"
                 else -> null
             }
-            val parts = listOfNotNull(status, worktreeOf(s.directory)?.let { "worktree $it" }, folder.takeIf { showFolder && worktreeOf(s.directory) == null },
+            val parts = listOfNotNull(worktreeOf(s.directory)?.let { "worktree $it" }, folder.takeIf { showFolder && worktreeOf(s.directory) == null },
                 time.toString(), r.client.server.name.takeIf { showBridge })
-            Text(parts.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val statusColor = if (pending > 0) Aurora.waiting else Aurora.working
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    status?.let { withStyle(androidx.compose.ui.text.SpanStyle(color = statusColor, fontWeight = FontWeight.SemiBold)) { append(it) }; append(" · ") }
+                    append(parts.joinToString(" · "))
+                },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         },
-        leadingContent = if (busy) {
-            { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
-        } else {
-            null
+        leadingContent = {
+            // The project's colour, so sessions from one folder belong together wherever they're listed.
+            val tint = Aurora.of(folder.ifBlank { s.directory })
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Aurora.working, strokeWidth = 2.dp)
+                else Text(s.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", color = tint, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (pending > 0) Badge(containerColor = cs.tertiary) { Text("$pending") }
+                if (pending > 0) Badge(containerColor = Aurora.waiting, contentColor = cs.surface) { Text("$pending") }
                 Box {
                     IconButton(onClick = { menu = true; export = false }) { Icon(rememberVectorPainter(Lucide.EllipsisVertical), "More for ${s.title}") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
