@@ -121,7 +121,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
             }
         }
     }
-    if (committing) CommitDialog(diff.size, suggest = { (early?.also { early = null } ?: scope.async { message() }).await() },
+    if (committing && diff.isNotEmpty()) CommitDialog(diff.size, suggest = { (early?.also { early = null } ?: scope.async { message() }).await() },
         onDismiss = { committing = false }) { message, push ->
         committing = false
         busy = true; error = null

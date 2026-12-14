@@ -61,6 +61,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import com.composables.icons.lucide.R as Lucide
@@ -97,6 +99,8 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
     val muted by app.store.marks("muted").collectAsState(emptySet())
     val filter by app.store.appFilter.collectAsState("all")
     val collapsed by app.store.marks("collapsed").collectAsState(emptySet())
+    // Project folders start folded; the ones you open stay open (kept on the phone).
+    val opened by app.store.marks("opened").collectAsState(emptySet())
     val clients = if (serverId == null) all.values.toList() else listOfNotNull(all[serverId])
     if (serverId != null && clients.isEmpty()) return onBack()
     val rows by remember(clients) {
@@ -251,7 +255,11 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             showFolder = showFolder,
                             onOpen = { mark("unread", false); onOpen(r.client.server.id, r.session.id) },
                             modifier = Modifier.animateItem().padding(horizontal = Space.s)
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow, if (last) RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp) else RoundedCornerShape(0.dp))
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceContainerLow.let { base ->
+                                        // A working session is tinted inside its folder card, like its folder's header.
+                                        if (r.chat?.busy == true) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f).compositeOver(base) else base
+                                    }, if (last) RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp) else RoundedCornerShape(0.dp))
                                 .padding(bottom = if (last) Space.xs else 0.dp),
                             divider = !last,
                         ) { action ->
@@ -289,8 +297,16 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                         .sortedByDescending { e -> e.value.maxOf { it.session.updatedAt } }
                         .forEach { (key, list) ->
                             val path = projectOf(list.first().session.directory)
-                            item(key = "h:$key") { FolderHeader(folderName(path), list.size, open = key !in collapsed, modifier = Modifier.animateItem()) { scope.launch { app.store.mark("collapsed", key, key !in collapsed) } } }
-                            if (key !in collapsed) row(list, showFolder = false)
+                            // Searching opens every folder with a match, so results aren't hidden behind a fold.
+                            val open = key in opened || q.isNotEmpty()
+                            val working = list.count { it.chat?.busy == true }
+                            val waiting = list.count { (it.chat?.approvals?.size ?: 0) + (it.chat?.questions?.size ?: 0) > 0 }
+                            item(key = "h:$key") {
+                                FolderHeader(folderName(path), list.size, open = open, working = working, waiting = waiting, modifier = Modifier.animateItem()) {
+                                    scope.launch { app.store.mark("opened", key, key !in opened) }
+                                }
+                            }
+                            if (open) row(list, showFolder = false)
                         }
                 }
             }
@@ -337,8 +353,10 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                         val image = remember(f) {
                             f.bytes?.takeIf { f.mime.startsWith("image/") }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
                         }
+                        var viewing by remember { mutableStateOf(false) }
+                        if (viewing && image != null) PhotoViewer(image, f.name) { viewing = false }
                         if (image != null) androidx.compose.foundation.Image(
-                            image, f.name, Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(MaterialTheme.shapes.medium),
+                            image, f.name, Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(MaterialTheme.shapes.medium).clickable { viewing = true },
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,17 +391,28 @@ private fun folderName(dir: String) = dir.replace('\\', '/').trimEnd('/').substr
 
 /** The top of a folder's card: folder icon, name, session count and a chevron that folds it. Folded, the card is just this. */
 @Composable
-private fun FolderHeader(name: String, count: Int, open: Boolean, pin: Boolean = false, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+private fun FolderHeader(
+    name: String, count: Int, open: Boolean, pin: Boolean = false, working: Int = 0, waiting: Int = 0,
+    modifier: Modifier = Modifier, onToggle: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val shape = if (open) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp)
+    // A project with something running (or waiting on you) stands out even folded: tinted, outlined, and says how many.
+    val accent = when { waiting > 0 -> cs.tertiary; working > 0 -> cs.primary; else -> null }
     Row(
-        modifier.padding(start = Space.s, end = Space.s, top = Space.m).fillMaxWidth().clip(shape).background(cs.surfaceContainerLow)
+        modifier.padding(start = Space.s, end = Space.s, top = Space.m).fillMaxWidth().clip(shape)
+            .background(accent?.copy(alpha = 0.14f)?.compositeOver(cs.surfaceContainerLow) ?: cs.surfaceContainerLow)
+            .then(if (accent != null) Modifier.border(1.dp, accent.copy(alpha = 0.5f), shape) else Modifier)
             .clickable(onClick = onToggle).padding(horizontal = Space.m, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Icon(painterResource(if (pin) Lucide.drawable.lucide_ic_pin else Lucide.drawable.lucide_ic_folder), null, Modifier.size(18.dp), tint = cs.primary)
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(painterResource(if (pin) Lucide.drawable.lucide_ic_pin else Lucide.drawable.lucide_ic_folder), null, Modifier.size(18.dp), tint = accent ?: cs.primary)
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (accent != null) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (accent != null) Text(
+            if (waiting > 0) "$waiting waiting" else "$working working", style = MaterialTheme.typography.labelMedium, color = cs.surface,
+            modifier = Modifier.clip(CircleShape).background(accent).padding(horizontal = 8.dp, vertical = 2.dp),
+        )
         Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
             modifier = Modifier.clip(CircleShape).background(cs.surfaceContainerHighest).padding(horizontal = 8.dp, vertical = 2.dp))
         Icon(painterResource(if (open) Lucide.drawable.lucide_ic_chevron_up else Lucide.drawable.lucide_ic_chevron_down), if (open) "Fold" else "Unfold", Modifier.size(18.dp), tint = cs.onSurfaceVariant)

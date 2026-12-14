@@ -739,9 +739,11 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
                     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                 }.getOrNull()
             }
+            var viewing by remember { mutableStateOf(false) }
+            if (viewing && bitmap != null) PhotoViewer(bitmap, "Image") { viewing = false }
             Row(side.fillMaxWidth(), horizontalArrangement = if (item.role == "user") Arrangement.End else Arrangement.Start) {
                 if (bitmap != null) androidx.compose.foundation.Image(
-                    bitmap, "Image", Modifier.padding(start = 48.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(16.dp)),
+                    bitmap, "Image, tap to open", Modifier.padding(start = 48.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(16.dp)).clickable { viewing = true },
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 ) else Text("Image", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

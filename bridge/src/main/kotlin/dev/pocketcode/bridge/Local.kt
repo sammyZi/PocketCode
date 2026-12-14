@@ -141,6 +141,8 @@ object Local {
             if (added.isNotEmpty()) append("\nNew files: ").append(added.take(30).joinToString(", "))
             append("\n\nExcerpts of the diff:\n").append(excerpts)
         }
+        // Nothing uncommitted: nothing for Claude to describe (asked anyway, it answers the prompt, not the change).
+        if (files.isEmpty()) return ""
         return runCatching {
             // No MCP servers or skills to load: this is one plain question, so it starts fast.
             val p = ProcessBuilder(claude, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands")
@@ -150,6 +152,8 @@ object Local {
             check(p.waitFor(90, TimeUnit.SECONDS) && p.exitValue() == 0)
             out.trim().removePrefix("```").removeSuffix("```").trim().trim('"', '\'').lines().map { it.trimEnd() }
                 .dropWhile { it.isBlank() }.joinToString("\n").take(600).ifBlank { null }!!
+                // A reply to the prompt ("I don't see the diff… could you paste it?") isn't a commit message.
+                .also { m -> val first = m.lines().first(); check(!first.endsWith("?") && !Regex("^(I |I'm |Sorry|Could you|Please|Here)", RegexOption.IGNORE_CASE).containsMatchIn(first)) }
         }.getOrDefault(plain)
     }
 
