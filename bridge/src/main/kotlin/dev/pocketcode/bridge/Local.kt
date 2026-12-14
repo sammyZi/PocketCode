@@ -173,10 +173,69 @@ object Local {
         run("commit", "-m", message)
         val hash = run("rev-parse", "--short", "HEAD")
         val branch = run("rev-parse", "--abbrev-ref", "HEAD")
-        val pushed = if (push) runCatching { run("push", "-u", "origin", "HEAD") }.exceptionOrNull()?.message else null
+        val pushed = if (push) push(folder) else null
         return buildJsonObject {
-            put("commit", hash); put("branch", branch); put("pushed", push && pushed == null)
-            pushed?.let { put("pushError", it) }
+            put("commit", hash); put("branch", branch); put("pushed", pushed?.get("pushed") == JsonPrimitive(true))
+            pushed?.get("error")?.let { put("pushError", it) }
+            pushed?.get("remote")?.let { put("remote", it) }
+        }
+    }
+
+    private fun git(folder: String, vararg args: String): Pair<Int, String> {
+        val p = ProcessBuilder(listOf("git", "-C", folder) + args).redirectErrorStream(true)
+            .apply { environment()["GIT_TERMINAL_PROMPT"] = "0" }.start()
+        p.outputStream.close() // nothing to type: a credential prompt fails instead of waiting
+        val out = p.inputStream.bufferedReader().readText().trim()
+        return (if (p.waitFor(120, TimeUnit.SECONDS)) p.exitValue() else -1) to out
+    }
+
+    /**
+     * Where this branch pushes: its own upstream's remote, then git's push default, then the remote the repository's
+     * other branches track, then "origin", then whatever remote there is. (A worktree's new branch has no upstream,
+     * and "origin" isn't always the real one.)
+     */
+    fun remoteFor(folder: String): String? {
+        val branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD").second
+        val remotes = git(folder, "remote").second.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (remotes.isEmpty()) return null
+        fun cfg(key: String) = git(folder, "config", "--get", key).let { (c, o) -> o.takeIf { c == 0 && it in remotes } }
+        cfg("branch.$branch.remote")?.let { return it }
+        cfg("remote.pushDefault")?.let { return it }
+        git(folder, "config", "--get-regexp", "^branch\\..*\\.remote$").second.lines().mapNotNull { it.substringAfter(' ', "").trim().takeIf { r -> r in remotes } }
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.let { return it }
+        return if ("origin" in remotes) "origin" else remotes.first()
+    }
+
+    /** Pushes the current branch (setting its upstream). The error, when there is one, in words a person can act on. */
+    fun push(folder: String): JsonObject {
+        val remote = remoteFor(folder) ?: return buildJsonObject { put("pushed", false); put("error", "This repository has no remote to push to") }
+        val (code, out) = git(folder, "push", "-u", remote, "HEAD")
+        return buildJsonObject {
+            put("pushed", code == 0); put("remote", remote)
+            if (code != 0) put("error", explainPush(out, remote))
+        }
+    }
+
+    internal fun explainPush(out: String, remote: String): String = when {
+        "Permission denied (publickey)" in out -> "GitHub refused this computer's SSH key for “$remote”. Add the key to your GitHub account, or load it with ssh-agent."
+        "Repository not found" in out || "does not appear to be a git repository" in out -> "The remote “$remote” doesn't exist or you can't reach it. Check its address with git remote -v."
+        "Authentication failed" in out || "could not read Username" in out -> "Signing in to “$remote” failed. Sign in to git on this computer once (for example with git push in a terminal)."
+        "[rejected]" in out || "non-fast-forward" in out || "fetch first" in out -> "“$remote” has commits this branch doesn't. Pull first, then push."
+        "Could not resolve host" in out || "unable to access" in out -> "Couldn't reach “$remote”. Check the internet connection."
+        else -> out.lines().map { it.trim() }.firstOrNull { it.startsWith("fatal:") || it.startsWith("error:") || it.startsWith("remote:") } ?: out.lines().lastOrNull { it.isNotBlank() } ?: "Push failed"
+    }
+
+    /** The branch, how many files aren't committed, and how many commits aren't pushed (null: no upstream yet). */
+    fun status(folder: String): JsonObject {
+        val branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD").second
+        val dirty = git(folder, "status", "--porcelain").second.lines().count { it.isNotBlank() }
+        val (hasUp, up) = git(folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        // No upstream: commits on this branch that no remote branch has yet.
+        val ahead = if (hasUp == 0) git(folder, "rev-list", "--count", "@{u}..HEAD").second.toIntOrNull()
+            else git(folder, "rev-list", "--count", "HEAD", "--not", "--remotes").second.toIntOrNull()
+        return buildJsonObject {
+            put("branch", branch); put("uncommitted", dirty); put("ahead", ahead ?: 0); put("upstream", if (hasUp == 0) up else null)
+            put("remote", remoteFor(folder))
         }
     }
 

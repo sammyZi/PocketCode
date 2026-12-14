@@ -80,7 +80,15 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     // The commit message is written while you look at the changes, so it's usually ready when the dialog opens.
     suspend fun message() = client.oc("vcs/commit-message", HttpMethod.Post, buildJsonObject { }, folder).jsonObject.str("message").orEmpty()
     var early by remember { mutableStateOf<kotlinx.coroutines.Deferred<String>?>(null) }
-    val canCommit = !client.server.direct && (if (git) working.orEmpty() else session.ifEmpty { working.orEmpty() }).isNotEmpty()
+    // Git's own view of the folder: what's still uncommitted and what isn't pushed. The session's list below is what the
+    // agent changed, which stays the same after a commit, so it can't say whether there's anything left to commit.
+    var vcs by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
+    suspend fun refreshVcs() { if (!client.server.direct) vcs = runCatching { client.oc("vcs/status", directory = folder).jsonObject }.getOrNull() }
+    LaunchedEffect(Unit) { refreshVcs() }
+    val uncommitted = vcs?.str("uncommitted")?.toIntOrNull()
+    val ahead = vcs?.str("ahead")?.toIntOrNull() ?: 0
+    var pushing by remember { mutableStateOf(false) }
+    val canCommit = !client.server.direct && (uncommitted?.let { it > 0 } ?: (if (git) working.orEmpty() else session.ifEmpty { working.orEmpty() }).isNotEmpty())
     LaunchedEffect(canCommit) { if (canCommit && early == null) early = scope.async { message() } }
     suspend fun fetch(route: String, dir: String?) = client.oc(route, directory = dir).jsonArray.map { it.jsonObject }.map {
         FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
@@ -95,12 +103,12 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (git) "Uncommitted changes" else "Changed files") },
+                title = { Text(if (git) "Uncommitted changes" else "Changed in this session") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(Lucide.drawable.lucide_ic_arrow_left), "Back") } },
                 actions = {
                     if (git && !client.server.direct) TextButton(onClick = { applying = true }) { Text("Apply patch") }
                     // Commit from the phone, like Claude Code's commit button: a message, and push if you like.
-                    if (!client.server.direct && diff.isNotEmpty()) androidx.compose.material3.FilledTonalButton(onClick = { committing = true }, Modifier.padding(end = Space.s)) {
+                    if (canCommit) androidx.compose.material3.FilledTonalButton(onClick = { committing = true }, Modifier.padding(end = Space.s)) {
                         Icon(painterResource(Lucide.drawable.lucide_ic_git_commit_horizontal), null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Commit")
                     }
                 },
@@ -109,13 +117,43 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             // Committing (and pushing) can take a while: a bar under the title until it's done.
-            if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy || pushing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
                 diff.isEmpty() && error == null && working == null -> androidx.compose.material3.CircularProgressIndicator(Modifier.padding(Space.l))
                 diff.isEmpty() && error == null ->
                     Text(if (git) "No uncommitted changes." else "The agent hasn't changed any files in this session.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyColumn(Modifier.widthIn(max = Space.maxContent).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                // Where the branch stands: what's left to commit, and commits waiting to go to GitHub with a Push button.
+                vcs?.let { v ->
+                    item(key = "vcs") {
+                        val cs = MaterialTheme.colorScheme
+                        androidx.compose.material3.Surface(color = cs.surfaceContainerHigh, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m)) {
+                            Row(Modifier.padding(horizontal = Space.m, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                                Icon(painterResource(Lucide.drawable.lucide_ic_git_branch), null, Modifier.size(20.dp), tint = cs.primary)
+                                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                    Text(v.str("branch").orEmpty(), style = MaterialTheme.typography.labelLarge, fontFamily = Mono, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(
+                                        listOfNotNull(
+                                            uncommitted?.takeIf { it > 0 }?.let { "$it file${if (it == 1) "" else "s"} not committed" },
+                                            ahead.takeIf { it > 0 }?.let { "$it commit${if (it == 1) "" else "s"} not pushed" + (v.str("remote")?.let { r -> " to $r" } ?: "") },
+                                        ).ifEmpty { listOf(if (v.str("remote") == null) "Everything is committed" else "Everything is committed and pushed") }.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                if (ahead > 0 && v.str("remote") != null) androidx.compose.material3.FilledTonalButton(enabled = !pushing, onClick = {
+                                    pushing = true
+                                    scope.launch {
+                                        runCatching { client.oc("vcs/push", HttpMethod.Post, buildJsonObject { }, folder).jsonObject }
+                                            .onSuccess { r -> done = if (r.str("pushed") == "true") "Pushed ${v.str("branch")} to ${r.str("remote")}" else "Push failed: ${r.str("error")}" }
+                                            .onFailure { done = "Push failed: ${it.message}" }
+                                        refreshVcs(); pushing = false
+                                    }
+                                }) { Text("Push") }
+                            }
+                        }
+                    }
+                }
                 error?.let { item { Text(it, Modifier.padding(Space.l), color = MaterialTheme.colorScheme.error) } }
                 items(diff, key = { it.path }) { FileCard(it, expandedByDefault = diff.size == 1) }
             }
@@ -130,17 +168,18 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
                 val r = client.oc("vcs/commit", HttpMethod.Post, buildJsonObject { put("message", message); put("push", push) }, folder).jsonObject
                 done = "Committed ${r.str("commit")} on ${r.str("branch")}" + when {
                     r.str("pushed") == "true" -> ", pushed"
-                    r.str("pushError") != null -> ". Push failed: ${r.str("pushError")}"
+                    r.str("pushError") != null -> ", but not pushed. Push failed: ${r.str("pushError")}"
                     else -> ""
                 }
                 working = emptyList()
                 runCatching { if (git) load() else working = fetch("session/$sessionId/diff", folder) }
             }.onFailure { error = it.message }
+            refreshVcs()
             busy = false
         }
     }
     done?.let { msg ->
-        AlertDialog(onDismissRequest = { done = null }, title = { Text("Done") }, text = { Text(msg) }, confirmButton = { TextButton(onClick = { done = null }) { Text("OK") } })
+        AlertDialog(onDismissRequest = { done = null }, title = { Text(if ("failed" in msg) "Not pushed" else "Done") }, text = { Text(msg) }, confirmButton = { TextButton(onClick = { done = null }) { Text("OK") } })
     }
     if (applying) PromptDialog("Apply a patch", "Paste a unified diff (git apply format)", "Apply", mono = true, onDismiss = { applying = false }) { patch ->
         applying = false

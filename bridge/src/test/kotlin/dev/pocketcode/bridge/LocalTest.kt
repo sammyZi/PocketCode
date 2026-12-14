@@ -45,6 +45,36 @@ class LocalTest {
     }
 
     @Test
+    fun pushGoesToTheRemoteTheRepositoryReallyUses() {
+        // Like a fork set up by hand: "origin" is a leftover, main tracks "mytube", and a worktree's new branch has no upstream.
+        val bare = Files.createTempDirectory("pc-remote").toFile()
+        ProcessBuilder("git", "init", "-q", "--bare", bare.path).start().waitFor()
+        git("init", "-q", "-b", "main"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+        git("commit", "-q", "--allow-empty", "-m", "start")
+        git("remote", "add", "origin", File(repo, "no-such-remote").path)
+        git("remote", "add", "mytube", bare.path)
+        git("push", "-q", "-u", "mytube", "main")
+        git("checkout", "-q", "-b", "claude/feature")
+        File(repo, "x.txt").writeText("x\n")
+        assertEquals("mytube", Local.remoteFor(repo.path))
+        assertEquals(1, Local.status(repo.path)["uncommitted"]!!.jsonPrimitive.content.toInt())
+
+        val r = Local.commit(repo.path, """{"message":"Add x","push":true}""")
+        assertEquals("true", r["pushed"]!!.jsonPrimitive.content)
+        assertEquals("mytube", r["remote"]!!.jsonPrimitive.content)
+        val after = Local.status(repo.path)
+        assertEquals(0, after["uncommitted"]!!.jsonPrimitive.content.toInt())
+        assertEquals(0, after["ahead"]!!.jsonPrimitive.content.toInt())
+        assertEquals("mytube/claude/feature", after["upstream"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun pushErrorsSayWhatToDo() {
+        assertTrue(Local.explainPush("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", "mytube").contains("SSH key"))
+        assertTrue(Local.explainPush("ERROR: Repository not found.", "origin").contains("doesn't exist"))
+    }
+
+    @Test
     fun editsBecomeDiffs() {
         val p = Local.patch("a\nb\nc\nd\ne\n", "a\nb\nC\nC2\nd\ne\n")!!
         assertEquals(listOf("@@ -1,5 +1,6 @@", " a", " b", "-c", "+C", "+C2", " d", " e"), p.trimEnd().lines())
