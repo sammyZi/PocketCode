@@ -42,6 +42,14 @@ class PocketApp : Application() {
         super.onCreate()
         store = Store(this)
         createChannels()
+        // Switching between Wi-Fi and mobile data: reconnect at once instead of waiting for the old socket to time out.
+        var first = true
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                if (first) { first = false; return } // fires once on registering, for the network already up
+                clients.value.values.forEach { it.reconnect() }
+            }
+        })
         scope.launch { store.marks("muted").collect { muted = it } }
         scope.launch {
             store.servers.collect { servers ->

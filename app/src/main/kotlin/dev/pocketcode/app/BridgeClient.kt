@@ -226,6 +226,23 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         job = scope.launch { loop() }
     }
 
+    /** The phone's network changed (Wi-Fi to mobile data, or back): connect again now, by whichever address answers. */
+    fun reconnect() {
+        job?.cancel()
+        job = scope.launch { loop() }
+    }
+
+    /**
+     * Away from the computer's Wi-Fi its address never answers, and waiting out a 10 s connect before trying the public
+     * one made every reconnect slow. A 1.5 s look at the Wi-Fi address decides; any answer at all (even 401) counts.
+     */
+    private suspend fun pickRoute() {
+        if (direct || remoteUrl == null) return
+        viaRemote = withTimeoutOrNull(1_500) {
+            runCatching { pinned.get(server.url + "/info") { timeout { requestTimeoutMillis = 1_500; connectTimeoutMillis = 1_500 } }; true }.getOrDefault(false)
+        } != true
+    }
+
     fun stop() {
         job?.cancel()
         link.value = Link.Offline("Disconnected")
@@ -235,6 +252,7 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         var backoff = 1_000L
         while (scope.isActive) {
             link.value = Link.Connecting
+            pickRoute()
             val reason = try {
                 if (direct) {
                     events2 { link.value = Link.Online; backoff = 1_000L; refreshQuietly(); opened.toList().forEach { reloadQuietly(it) } }
@@ -270,8 +288,6 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
             }
             socket = null
             link.value = Link.Offline(reason)
-            // Can't reach it one way: try the other next (Wi-Fi address, public address).
-            if (!direct && remoteUrl != null) viaRemote = !viaRemote
             delay(backoff + Random.nextLong(backoff / 4)) // jitter so many phones don't stampede a restarted bridge
             backoff = (backoff * 2).coerceAtMost(15_000)
         }
