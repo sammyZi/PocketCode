@@ -46,6 +46,12 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
     [void][PocketCode.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
 }
 
+# Start menu and desktop shortcuts to the window, like any installed app.
+$shortcuts = @(
+    (Join-Path ([Environment]::GetFolderPath('Programs')) 'PocketCode.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'PocketCode.lnk')
+)
+
 function Test-SameDir([string]$A, [string]$B) {
     [Environment]::ExpandEnvironmentVariables($A).TrimEnd('\') -ieq [Environment]::ExpandEnvironmentVariables($B).TrimEnd('\')
 }
@@ -59,6 +65,7 @@ if ($Uninstall) {
     $cleaned = Remove-PathEntry $path $InstallDir
     if ($cleaned -ne $path) { Set-UserPath $cleaned; Write-Host "  Removed $InstallDir from your PATH" }
     if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force; Write-Host "  Deleted $InstallDir" }
+    $shortcuts | Where-Object { Test-Path $_ } | ForEach-Object { Remove-Item $_; Write-Host "  Removed $_" }
     Write-Host "  PocketCode is uninstalled. Pairing keys stay in $HOME\.pocketcode; delete that folder to forget all phones."
     return
 }
@@ -68,13 +75,23 @@ Write-Host '  Building the bridge (the first build takes a few minutes)...'
 & (Join-Path $repo 'gradlew.bat') -p $repo ':bridge:jpackage' --quiet
 if ($LASTEXITCODE -ne 0) { throw 'The build failed. It needs JDK 17 or newer (JAVA_HOME).' }
 
-if (Get-Process pocketcode -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, 'OrdinalIgnoreCase') }) {
-    throw 'pocketcode is running from the install folder. Stop it (Ctrl+C) and run this again.'
+if (Get-Process pocketcode, pocketcode-cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, 'OrdinalIgnoreCase') }) {
+    throw 'PocketCode is running from the install folder. Quit it (tray icon > Quit, or Ctrl+C) and run this again.'
 }
 if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Copy-Item (Join-Path $image '*') $InstallDir -Recurse
 Write-Host "  Installed to $InstallDir"
+$shell = New-Object -ComObject WScript.Shell
+foreach ($lnk in $shortcuts) {
+    $s = $shell.CreateShortcut($lnk)
+    $s.TargetPath = Join-Path $InstallDir 'PocketCode.exe'
+    $s.WorkingDirectory = $HOME
+    $s.IconLocation = Join-Path $InstallDir 'PocketCode.ico'
+    $s.Description = 'PocketCode: drive your coding agents from your phone'
+    $s.Save()
+}
+Write-Host '  Added PocketCode to the Start menu and the desktop'
 
 if ($NoModifyPath) {
     Write-Host "  PATH left alone. Run it with: $InstallDir\PocketCode.exe"
