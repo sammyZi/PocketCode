@@ -222,7 +222,7 @@ class ClaudeCode(
         return SessionInfo(fork, "Fork", folders[fork] ?: ".", System.currentTimeMillis(), AGENT)
     }
 
-    suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>, queued: String? = null) {
+    suspend fun prompt(id: String, text: String, ref: ModelRef?, files: List<Attachment>) {
         load(id)
         check(id !in readOnly) { "This session's folder (${folders[id]}) no longer exists, so it can be read but not continued. Start a new session to carry on." }
         // A turn is running: steer it (Claude reads the message at its next step), as typing mid-turn in Claude Code does.
@@ -240,20 +240,19 @@ class ClaudeCode(
                 return
             }
         }
-        // Claude Code on the computer (Desktop, the CLI) is mid-turn in this session: a second turn from here would run
-        // beside it, in another process, unseen there. Hold the message until that turn ends, then send it.
-        if (queued == null && id !in running && id in elsewhere) {
-            val turn = "you-${System.nanoTime()}"
-            publish(id, Draft(id, EventType.ERROR, toData(ErrorData("queued", "Claude Code on this computer is working in this session. Your message is waiting and goes in when it finishes."))))
-            publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", text))), turn)
-            scope.launch {
-                val until = System.currentTimeMillis() + 30 * 60_000
-                // ponytail: polls; the follower updates `elsewhere` as the computer writes, and a quiet file ends the wait.
-                while (id in elsewhere && file(id)?.let(::midTurn) != false && System.currentTimeMillis() < until) kotlinx.coroutines.delay(1_500)
-                runCatching { prompt(id, text, ref, files, queued = turn) }
-                    .onFailure { publish(id, Draft(id, EventType.ERROR, toData(ErrorData("failed", it.message ?: "Couldn't send the waiting message")))) }
+        // One session, one Claude Code: if Claude Desktop (or a terminal's claude) has it open, it would go on beside us
+        // with its own copy, and neither window would show the other's messages. Stop it there; carry on from here,
+        // from the transcript on disk, which both read.
+        if (id !in running) {
+            val others = runCatching { OtherClaude.with(id) }.getOrDefault(emptyList())
+            if (others.isNotEmpty()) {
+                others.forEach(OtherClaude::stop)
+                elsewhere -= id
+                runCatching { request("session/close", buildJsonObject { put("sessionId", id) }) }
+                live -= id
+                event(Style.accent("●") + " Stopped Claude Code on this computer in a session the phone continued")
+                publish(id, Draft(id, EventType.ERROR, toData(ErrorData("moved", "Stopped this session in Claude Code on the computer, so it carries on from here. Reopen it there to see these messages."))))
             }
-            return
         }
         // Claude Desktop (or the CLI) wrote to this session since the adapter loaded it: reload, so the reply builds on that.
         val f = file(id)
@@ -266,7 +265,7 @@ class ClaudeCode(
             request("session/set_config_option", buildJsonObject { put("sessionId", id); put("configId", "model"); put("value", ref.modelId) })
         }
         running += id
-        val turn = queued ?: "you-${System.nanoTime()}"
+        val turn = "you-${System.nanoTime()}"
         val shown = text + files.filterNot { it.mime.startsWith("image/") }.joinToString("") { "\n(${it.filename} not sent: Claude Code takes images only)" }
         publish(id, Draft(id, EventType.MESSAGE_DELTA, toData(MessageDelta(turn, turn, "user", shown))), turn)
         files.filter { it.mime.startsWith("image/") }.forEachIndexed { i, img ->
@@ -906,3 +905,41 @@ class ClaudeCode(
 }
 
 private fun JsonArray?.orEmpty(): JsonArray = this ?: JsonArray(emptyList())
+
+/**
+ * Claude Code processes outside this bridge with a session open: Claude Desktop runs one per open session
+ * (`claude.exe … --resume=<id>`), and so does `claude --resume <id>` in a terminal. A `/resume` typed inside the CLI
+ * leaves no trace in the command line, so that one isn't found.
+ */
+internal object OtherClaude {
+    private val windows = System.getProperty("os.name").startsWith("Windows")
+
+    fun with(sessionId: String): List<Long> {
+        require(sessionId.matches(Regex("[A-Za-z0-9_-]+"))) { "Not a session id" }
+        val mine = ProcessHandle.current().descendants().map { it.pid() }.toList().toSet() + ProcessHandle.current().pid()
+        // Encoded, so Windows' argument quoting can't mangle the script's quotes.
+        val script = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' or Name='node.exe'\" | ForEach-Object { [string]\$_.ProcessId + ' ' + \$_.CommandLine }"
+        val cmd = if (windows) listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE)))
+        else listOf("ps", "-axo", "pid=,command=")
+        val out = ProcessBuilder(cmd).redirectErrorStream(true).start().let { p -> p.inputStream.bufferedReader().readText().also { p.waitFor() } }
+        return matching(out, sessionId).filter { it !in mine }
+    }
+
+    /** Pids from "pid command line" rows whose command resumes [sessionId]. */
+    internal fun matching(rows: String, sessionId: String): List<Long> {
+        val re = Regex("""--(resume|session-id)[= ]\"?""" + Regex.escape(sessionId) + """(\b|")""")
+        return rows.lines().mapNotNull { l ->
+            val t = l.trim()
+            t.substringBefore(' ').toLongOrNull()?.takeIf { re.containsMatchIn(t.substringAfter(' ')) }
+        }
+    }
+
+    fun stop(pid: Long) {
+        ProcessHandle.of(pid).ifPresent { h ->
+            h.descendants().forEach { it.destroy() }
+            h.destroy()
+            runCatching { h.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        }
+    }
+}
