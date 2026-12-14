@@ -115,6 +115,14 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         }.onFailure { status = "Couldn't start a terminal: ${it.message}" }
     }
 
+    // The page says when it has measured itself; if it never does (a script error, a WebView that never lays out),
+    // connect anyway after 4 s at the bridge's default size rather than sit on "Starting…".
+    LaunchedEffect(current) {
+        if (current == null || ready) return@LaunchedEffect
+        kotlinx.coroutines.delay(4_000)
+        if (!ready) { tlog("page never said ready; connecting anyway"); ready = true }
+    }
+
     // One socket per terminal; switching terminals restarts it and redraws from OpenCode's buffer.
     LaunchedEffect(current, ready) {
         val id = current ?: return@LaunchedEffect

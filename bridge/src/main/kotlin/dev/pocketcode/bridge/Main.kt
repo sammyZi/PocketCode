@@ -324,7 +324,8 @@ fun main(args: Array<String>) {
                                 val m = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Local.commitMessage(folder) }
                                 return@authed call.respondText(kotlinx.serialization.json.JsonObject(mapOf("message" to kotlinx.serialization.json.JsonPrimitive(m))).toString(), ContentType.Application.Json)
                             }
-                            val res = runCatching { Local.commit(folder, call.receiveText()) }
+                            val body = call.receiveText()
+                            val res = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Local.commit(folder, body) } }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Commit failed", status = HttpStatusCode.BadRequest) }
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)
                         }

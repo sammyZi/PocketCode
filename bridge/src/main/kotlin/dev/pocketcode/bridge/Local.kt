@@ -127,17 +127,29 @@ object Local {
             names.size <= 3 -> "Update " + names.joinToString(", ")
             else -> "Update ${names.take(2).joinToString(", ")} and ${names.size - 2} more"
         }
-        // ponytail: the diff is cut at 40 KB; enough for a one-line message.
-        val diff = git("diff", "HEAD").take(40_000) + "\nNew files: " + git("ls-files", "--others", "--exclude-standard").lines().take(30).joinToString(", ")
+        // Every file is named (the stat), and each file's change is cut to a short excerpt: a message that covers the
+        // whole change, from a prompt small enough to answer in seconds. ponytail: 2 KB a file, 16 KB in all.
+        val stat = git("diff", "HEAD", "--stat=120")
+        val excerpts = git("diff", "HEAD", "-U1").split(Regex("(?m)^(?=diff --git )")).filter { it.isNotBlank() }
+            .joinToString("") { it.take(2_000) + if (it.length > 2_000) "\n[…]\n" else "" }.take(16_000)
+        val added = git("ls-files", "--others", "--exclude-standard").lines().filter { it.isNotBlank() }
+        val prompt = buildString {
+            append("Write a git commit message that sums up ALL of these changes, not just the first file.\n")
+            append("First line: imperative mood, under 72 characters, naming the main change. If the change does several ")
+            append("unrelated things, add a blank line and up to 4 short \"- \" bullet lines. Reply with the message only.\n\n")
+            append("Files changed:\n").append(stat)
+            if (added.isNotEmpty()) append("\nNew files: ").append(added.take(30).joinToString(", "))
+            append("\n\nExcerpts of the diff:\n").append(excerpts)
+        }
         return runCatching {
-            val p = ProcessBuilder(claude, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "")
+            // No MCP servers or skills to load: this is one plain question, so it starts fast.
+            val p = ProcessBuilder(claude, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands")
                 .directory(File(folder)).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            p.outputStream.bufferedWriter().use {
-                it.write("Write a git commit message for this diff: one line, imperative mood, under 72 characters. Reply with the message only.\n\n$diff")
-            }
+            p.outputStream.bufferedWriter().use { it.write(prompt) }
             val out = p.inputStream.bufferedReader().readText()
             check(p.waitFor(90, TimeUnit.SECONDS) && p.exitValue() == 0)
-            out.lines().map { it.trim().trim('`', '"', '\'') }.firstOrNull { it.isNotBlank() }!!.take(120)
+            out.trim().removePrefix("```").removeSuffix("```").trim().trim('"', '\'').lines().map { it.trimEnd() }
+                .dropWhile { it.isBlank() }.joinToString("\n").take(600).ifBlank { null }!!
         }.getOrDefault(plain)
     }
 

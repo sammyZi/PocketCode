@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -76,6 +77,11 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
     var done by remember { mutableStateOf<String?>(null) }
     val folder = if (git) client.info?.defaultDirectory else client.dirOf(sessionId)
     val scope = rememberCoroutineScope()
+    // The commit message is written while you look at the changes, so it's usually ready when the dialog opens.
+    suspend fun message() = client.oc("vcs/commit-message", HttpMethod.Post, buildJsonObject { }, folder).jsonObject.str("message").orEmpty()
+    var early by remember { mutableStateOf<kotlinx.coroutines.Deferred<String>?>(null) }
+    val canCommit = !client.server.direct && (if (git) working.orEmpty() else session.ifEmpty { working.orEmpty() }).isNotEmpty()
+    LaunchedEffect(canCommit) { if (canCommit && early == null) early = scope.async { message() } }
     suspend fun fetch(route: String, dir: String?) = client.oc(route, directory = dir).jsonArray.map { it.jsonObject }.map {
         FileDiff(it.str("file").orEmpty(), it.str("patch").orEmpty(), it.str("additions")?.toDouble()?.toInt() ?: 0, it.str("deletions")?.toDouble()?.toInt() ?: 0)
     }
@@ -115,7 +121,7 @@ fun DiffScreen(serverId: String, sessionId: String, onBack: () -> Unit) {
             }
         }
     }
-    if (committing) CommitDialog(diff.size, suggest = { client.oc("vcs/commit-message", HttpMethod.Post, buildJsonObject { }, folder).jsonObject.str("message").orEmpty() },
+    if (committing) CommitDialog(diff.size, suggest = { (early?.also { early = null } ?: scope.async { message() }).await() },
         onDismiss = { committing = false }) { message, push ->
         committing = false
         busy = true; error = null
@@ -207,7 +213,8 @@ private fun annotate(sign: String, l: DiffLine, strong: Color): AnnotatedString 
 private fun CommitDialog(files: Int, suggest: suspend () -> String, onDismiss: () -> Unit, onCommit: (String, Boolean) -> Unit) {
     var message by remember { mutableStateOf("") }
     var typed by remember { mutableStateOf(false) }
-    var push by remember { mutableStateOf(false) }
+    // On by default: committing from the phone almost always means "and send it to GitHub".
+    var push by remember { mutableStateOf(true) }
     var writing by remember { mutableStateOf(false) }
     var tries by remember { mutableStateOf(0) }
     LaunchedEffect(tries) {

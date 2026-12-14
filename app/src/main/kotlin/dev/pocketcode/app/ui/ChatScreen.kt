@@ -996,12 +996,13 @@ private fun Composer(
         // Agent first at full size, the model name takes what's left (ellipsized), then the buttons: nothing gets pushed off.
         // Claude Desktop's order: attach on the left, then the mode and the model as light labels; the context ring,
         // mic and send on the right. One filled thing (send), so the row doesn't read as a pile of buttons.
+        // Every button the same 44 dp, the same gap between them, and room at both ends.
         Row(
-            Modifier.fillMaxWidth().padding(top = Space.xs),
+            Modifier.fillMaxWidth().padding(top = Space.xs, start = 2.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            IconButton(onClick = { pick.launch(if (!shellPrefix) arrayOf("image/*") else arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
+            IconButton(modifier = Modifier.size(44.dp), onClick = { pick.launch(if (!shellPrefix) arrayOf("image/*") else arrayOf("image/*", "text/*", "application/pdf", "application/json", "*/*")) }) {
                 Icon(painterResource(Lucide.drawable.lucide_ic_plus), "Attach files", Modifier.size(20.dp), tint = c.onSurfaceVariant)
             }
             val agentChip = remember { MutableInteractionSource() }
@@ -1018,7 +1019,7 @@ private fun Composer(
             }
             val chip = remember { MutableInteractionSource() }
             Row(
-                Modifier.weight(1f, fill = false).pressScale(chip).clip(CircleShape)
+                Modifier.widthIn(max = 150.dp).pressScale(chip).clip(CircleShape)
                     .clickable(interactionSource = chip, indication = LocalIndication.current, onClick = onModel)
                     .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1028,10 +1029,11 @@ private fun Composer(
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(painterResource(Lucide.drawable.lucide_ic_chevron_down), null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
             }
-            Spacer(Modifier.weight(0.01f))
+            // Everything after this sits at the right edge; send/stop last.
+            Spacer(Modifier.weight(1f))
             onContext?.let { open ->
                 val f = contextUse?.let { (u, sz) -> (u.toFloat() / sz.coerceAtLeast(1)).coerceIn(0f, 1f) } ?: 0f
-                IconButton(onClick = open, modifier = Modifier.semantics { contentDescription = "Context ${(f * 100).toInt()}% used" }) {
+                IconButton(onClick = open, modifier = Modifier.size(44.dp).semantics { contentDescription = "Context ${(f * 100).toInt()}% used" }) {
                     androidx.compose.material3.CircularProgressIndicator(
                         progress = { f }, Modifier.size(16.dp), strokeWidth = 2.5.dp,
                         color = when { f > 0.85f -> c.error; f > 0.6f -> PlanYellow; else -> c.primary },
@@ -1039,7 +1041,7 @@ private fun Composer(
                     )
                 }
             }
-            IconButton(onClick = {
+            IconButton(modifier = Modifier.size(44.dp), onClick = {
                 val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 if (android.speech.SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -1061,7 +1063,7 @@ private fun Composer(
                     containerColor = animateColorAsState(if (stop) c.errorContainer else c.primary, label = "act").value,
                     contentColor = animateColorAsState(if (stop) c.onErrorContainer else c.onPrimary, label = "actFg").value,
                 ),
-                modifier = Modifier.padding(start = 2.dp).size(40.dp).pressScale(source),
+                modifier = Modifier.size(44.dp).pressScale(source),
             ) {
                 AnimatedContent(stop, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "act") { isStop ->
                     if (isStop) Icon(painterResource(Lucide.drawable.lucide_ic_square), "Stop the agent", Modifier.size(18.dp))
