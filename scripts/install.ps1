@@ -26,7 +26,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$image = Join-Path $repo 'bridge\build\jpackage\pocketcode'
+$image = Join-Path $repo 'bridge\build\jpackage\PocketCode'
 
 # PATH is read raw (unexpanded) and written back as REG_EXPAND_SZ, so entries like %USERPROFILE%\bin survive.
 function Get-UserPath {
@@ -77,7 +77,7 @@ Copy-Item (Join-Path $image '*') $InstallDir -Recurse
 Write-Host "  Installed to $InstallDir"
 
 if ($NoModifyPath) {
-    Write-Host "  PATH left alone. Run it with: $InstallDir\pocketcode.exe"
+    Write-Host "  PATH left alone. Run it with: $InstallDir\PocketCode.exe"
     return
 }
 $path = Get-UserPath
@@ -89,4 +89,4 @@ if (($path -split ';') | Where-Object { $_ -and (Test-SameDir $_ $InstallDir) })
 }
 $env:Path = "$env:Path;$InstallDir" # for this window, in case the script was dot-sourced
 Write-Host ''
-Write-Host '  Open a new terminal, go to a project folder and run:  pocketcode'
+Write-Host '  Open a new terminal and run:  pocketcode   (opens the window; pocketcode-cli stays in the terminal)'

@@ -54,7 +54,10 @@ val jpackage by tasks.registering(Exec::class) {
     val out = layout.buildDirectory.dir("jpackage")
     val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }.map { it.metadata.installationPath }
     val windows = System.getProperty("os.name").startsWith("Windows")
-    val icon = layout.projectDirectory.file("packaging/pocketcode.ico").asFile.path // made by scripts/make_icon.py
+    val mac = System.getProperty("os.name").startsWith("Mac")
+    // Made by scripts/make_icon.py.
+    val icon = layout.projectDirectory.file("packaging/pocketcode." + if (windows) "ico" else if (mac) "icns" else "png").asFile.path
+    val cli = layout.buildDirectory.file("pocketcode-cli.properties")
     inputs.dir(lib)
     outputs.dir(out)
     doFirst {
@@ -62,7 +65,9 @@ val jpackage by tasks.registering(Exec::class) {
         executable = jdk.get().file(if (windows) "bin/jpackage.exe" else "bin/jpackage").asFile.path
         args(
             // macOS won't take a version starting with 0.
-            "--type", "app-image", "--name", "pocketcode", "--app-version", if (System.getProperty("os.name").startsWith("Mac")) "1.0.0" else "0.1.0",
+            // The app opens its window with no console: it's what a double-click or a menu entry starts.
+            "--type", "app-image", "--name", "PocketCode", "--app-version", if (mac) "1.0.0" else "0.1.0",
+            "--icon", icon, "--vendor", "PocketCode",
             "--input", lib.get().asFile.path, "--main-jar", "bridge.jar", "--main-class", "dev.pocketcode.bridge.MainKt",
             "--dest", out.get().asFile.path,
             // From jdeps, plus EC crypto for TLS, XML for logback's config, the desktop window (java.desktop, prefs,
@@ -71,6 +76,10 @@ val jpackage by tasks.registering(Exec::class) {
                 "java.desktop,java.prefs,jdk.accessibility,java.net.http,java.datatransfer",
             "--jlink-options", "--strip-debug --no-man-pages --no-header-files",
         )
-        if (windows) args("--win-console", "--icon", icon)
+        // Windows hides a console app's output in a GUI app: terminal use gets its own launcher with a console.
+        if (windows) {
+            cli.get().asFile.writeText("win-console=true\n")
+            args("--add-launcher", "pocketcode-cli=" + cli.get().asFile.path)
+        }
     }
 }

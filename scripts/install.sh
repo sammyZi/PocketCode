@@ -33,12 +33,12 @@ fi
 rm -rf "$dest"; mkdir -p "$dest" "$bin"
 cp -R "$work/." "$dest/"
 # macOS builds an app bundle; Linux a folder with bin/.
-if [ -d "$dest/pocketcode.app" ]; then
-  exe="$dest/pocketcode.app/Contents/MacOS/pocketcode"
+if [ -d "$dest/PocketCode.app" ]; then
+  exe="$dest/PocketCode.app/Contents/MacOS/PocketCode"
   # A build downloaded from the internet is quarantined by macOS; this one came from you.
-  xattr -dr com.apple.quarantine "$dest/pocketcode.app" 2>/dev/null || true
+  xattr -dr com.apple.quarantine "$dest/PocketCode.app" 2>/dev/null || true
 else
-  exe="$dest/pocketcode/bin/pocketcode"
+  exe="$dest/PocketCode/bin/PocketCode"
 fi
 ln -sf "$exe" "$bin/pocketcode"
 echo "  Installed to $dest"

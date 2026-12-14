@@ -88,7 +88,7 @@ private val usage = """
       --opencode <url>    Use this OpenCode server (default: one already on :4096, else the bridge starts its own)
       --agent <list>      Apps to run: claude (Claude Code), or opencode for OpenCode 1.x through the bridge.
                           Without it, the bridge asks. --agents works too
-      --dir <path>        Default workspace for new sessions (default: current folder)
+      --dir <path>        Default workspace for new sessions (default: current folder; home when opened from an icon)
       --name <text>       Name shown on the phone (default: computer name)
       --devices           List paired devices and exit
       --revoke <name>     Remove a paired device and exit
@@ -112,13 +112,22 @@ fun main(args: Array<String>) {
 
     val host = opts["host"] ?: reachableAddress() ?: "127.0.0.1"
     val port = opts["port"]?.toInt() ?: 8787
-    val dir = File(opts["dir"] ?: ".").canonicalPath
+    val gui = canShowWindow(opts)
+    // Opened from a desktop icon there's no terminal, and the current folder is the install folder or /: use home.
+    val dir = File(opts["dir"] ?: if (gui && System.console() == null) System.getProperty("user.home") else ".").canonicalPath
+    // A second double-click finds the first one running: say where it is instead of failing on the port.
+    if (gui && runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 400) }; true }.getOrDefault(false)) {
+        javax.swing.JOptionPane.showMessageDialog(
+            null, "PocketCode is already running. Open it from the " + (if (System.getProperty("os.name").startsWith("Mac")) "menu bar" else "tray") + ".",
+            "PocketCode", javax.swing.JOptionPane.INFORMATION_MESSAGE,
+        )
+        return
+    }
     val name = opts["name"] ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("bridge")
     // --agent works too: it's the obvious spelling for one app. Without either, ask (OpenCode isn't offered:
     // phones pair with OpenCode 2 directly; --agents opencode still runs it through the bridge).
     val picked = (opts["agents"] ?: opts["agent"])?.split(',')?.map { it.trim().lowercase() }
     // A desktop gets the window; there's nothing to choose yet (Claude Code is the one app), so it isn't asked in the terminal.
-    val gui = canShowWindow(opts)
     val agents = (picked ?: if (gui) listOf(ClaudeCode.AGENT) else chooseApp()).toMutableList()
     // One command: reuse an OpenCode that's already running, otherwise start a private one.
     var oc = OpenCode(

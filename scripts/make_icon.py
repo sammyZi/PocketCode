@@ -1,4 +1,4 @@
-"""Draws the PocketCode mark (same geometry as the Android adaptive icon) and writes the Windows .ico for jpackage.
+"""Draws the PocketCode mark (same geometry as the Android adaptive icon) and writes the app icons for jpackage: .ico (Windows), .icns (macOS), .png (Linux).
 
 Run: python scripts/make_icon.py   (needs Pillow and numpy)
 """
@@ -43,4 +43,6 @@ if __name__ == '__main__':
     root = Path(__file__).resolve().parent.parent
     img = render()
     img.save(root / 'bridge/packaging/pocketcode.ico', sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    img.save(root / 'bridge/packaging/pocketcode.icns')                                   # macOS app
+    img.resize((512, 512), Image.LANCZOS).save(root / 'bridge/packaging/pocketcode.png')  # Linux menu and AppImage
     if len(sys.argv) > 1: img.resize((256, 256), Image.LANCZOS).save(sys.argv[1])  # optional preview PNG
