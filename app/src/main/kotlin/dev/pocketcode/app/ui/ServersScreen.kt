@@ -238,7 +238,7 @@ private fun ServerRow(c: BridgeClient, onOpen: (String) -> Unit, onApprovals: (S
     var menu by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val tint = when (link) {
-        Link.Online -> Color(0xFFA3BE8C) // Nord green
+        Link.Online -> Aurora.working
         Link.Connecting -> cs.outline
         is Link.Offline -> cs.error
     }

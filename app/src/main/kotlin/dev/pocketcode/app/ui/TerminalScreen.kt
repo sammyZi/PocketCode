@@ -188,19 +188,19 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
         drawerState = drawer,
         gesturesEnabled = true,
         drawerContent = {
-            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = Color(0xFF121212), modifier = Modifier.width(300.dp)) {
+            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = Color(0xFF1C1B1A), modifier = Modifier.width(300.dp)) {
                 LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) runCatching { reload() } }
                 Text("Sessions", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.padding(16.dp))
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f)) {
                     val (desktop, own) = ptys.partition { it.desktop }
                     items(own.size) { i -> SessionRow(own[i], i + 1, own[i].id == current) { pick(own[i].id) } }
                     if (desktop.isNotEmpty()) item {
-                        Text("Open on this computer", style = MaterialTheme.typography.labelLarge, color = Color(0xFF9E9E9E),
+                        Text("Open on this computer", style = MaterialTheme.typography.labelLarge, color = Color(0xFFA7A4A3),
                             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
                     }
                     items(desktop.size) { i -> SessionRow(desktop[i], null, desktop[i].id == current) { pick(desktop[i].id) } }
                 }
-                HorizontalDivider(color = Color(0xFF2A2A2A))
+                HorizontalDivider(color = Color(0xFF343130))
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     DrawerAction(Lucide.Plus, "New") {
                         scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } }
@@ -223,9 +223,9 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
             }
         },
     ) {
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF161514)).statusBarsPadding().navigationBarsPadding().imePadding()) {
             // A slim bar: the way back, and the sessions drawer for anyone who doesn't know to swipe from the edge.
-            Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF0D0D0D)), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xFF100F0F)), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { scope.launch { drawer.open() } }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -237,14 +237,14 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                         color = Color.White, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Text("${ptys.size}", color = Color.Black, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.background(Color(0xFF80DEEA), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp))
+                        modifier = Modifier.background(Color(0xFFA0B5EB), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp))
                 }
                 IconButton(onClick = { scope.launch { runCatching { pick(create()) }.onFailure { status = it.message ?: "Failed" } } }) {
                     Icon(rememberVectorPainter(Lucide.Plus), "New session", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
-            if (status.isNotBlank()) Text(status, color = Color(0xFFFFB74D), fontFamily = Mono, style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).padding(horizontal = 8.dp, vertical = 4.dp))
+            if (status.isNotBlank()) Text(status, color = Color(0xFFECDA98), fontFamily = Mono, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1C1B1A)).padding(horizontal = 8.dp, vertical = 4.dp))
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -281,8 +281,8 @@ fun TerminalScreen(serverId: String, sessionId: String?, onBack: () -> Unit) {
                             ),
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { run() }),
                             decorationBox = { inner ->
-                                Box(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 10.dp)) {
-                                    if (line.isEmpty()) Text("Text input", color = Color(0xFF757575), fontFamily = Mono)
+                                Box(Modifier.fillMaxWidth().background(Color(0xFF2A2827), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                    if (line.isEmpty()) Text("Text input", color = Color(0xFF797776), fontFamily = Mono)
                                     inner()
                                 }
                             },
@@ -302,12 +302,12 @@ private fun tlog(m: String) { android.util.Log.i("PocketTerm", m) }
 @Composable
 private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().background(if (selected) Color(0xFF2A2A2A) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().background(if (selected) Color(0xFF343130) else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(if (number != null) "[$number] ${p.command.ifBlank { "shell" }}" else p.title, color = Color.White, fontFamily = Mono,
             style = MaterialTheme.typography.bodyMedium, maxLines = 1)
         val sub = if (p.status != "running") "exited" else p.cwd
-        if (sub.isNotBlank()) Text(sub, color = Color(0xFF9E9E9E), fontFamily = Mono, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        if (sub.isNotBlank()) Text(sub, color = Color(0xFFA7A4A3), fontFamily = Mono, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
@@ -315,7 +315,7 @@ private fun SessionRow(p: Pty, number: Int?, selected: Boolean, onClick: () -> U
 private fun DrawerAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(rememberVectorPainter(icon), null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Text(label, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, color = Color(0xFFCECAC8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
@@ -329,7 +329,7 @@ private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onCtrl: () -> Unit, onAlt: ()
         listOf("ESC" to "\u001b", "/" to "/", "-" to "-", "HOME" to "\u001b[H", "↑" to "\u001b[A", "END" to "\u001b[F", "PGUP" to "\u001b[5~"),
         listOf("TAB" to "\t", "CTRL" to "", "ALT" to "", "←" to "\u001b[D", "↓" to "\u001b[B", "→" to "\u001b[C", "PGDN" to "\u001b[6~"),
     )
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF161514))) {
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 row.forEach { (label, seq) ->
@@ -341,7 +341,7 @@ private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onCtrl: () -> Unit, onAlt: ()
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(label, fontFamily = Mono, style = MaterialTheme.typography.labelLarge,
-                            color = if (on) Color(0xFF80DEEA) else Color.White, maxLines = 1)
+                            color = if (on) Color(0xFFA0B5EB) else Color(0xFFF6F3F1), maxLines = 1)
                     }
                 }
             }

@@ -1200,9 +1200,8 @@ private fun Confirm(title: String, text: String, action: String, onDismiss: () -
     dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
 )
 
-/** Plan mode wears the TUI's yellow (Nord aurora yellow), so it is obvious nothing will be edited. */
-/** Plan mode's amber: Nord's yellow on dark, a deeper one that still reads on the light theme. */
-internal val PlanYellow @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFEBCB8B) else Color(0xFF8A6100)
+/** Plan mode wears gold, so it is obvious nothing will be edited: the pastel on dark, a deeper one on parchment. */
+internal val PlanYellow @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFECDA98) else Color(0xFF8A6D12)
 private val ClaudeOrange = Color(0xFFD97757)
 
 /** How full the context is and the account's usage limits, like Claude Code Desktop's context panel, with its actions. */

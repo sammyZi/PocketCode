@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Tray
@@ -491,7 +492,7 @@ private fun ActivityPage(ui: BridgeUi) {
         Btn("Copy", Lucide.Copy, Kind.Secondary) { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) }
         Btn("Open folder", Lucide.FolderOpen, Kind.Secondary) { openFolder(ui.home) }
     }) {
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(8.dp)).background(cs.surfaceContainerLow)) {
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(20.dp)).background(cs.surfaceContainerLow)) {
             if (lines.isEmpty()) Empty("Nothing yet", "Pairings, viewers and errors appear here.")
             else SelectionContainer {
                 LazyColumn(state = listState, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -582,7 +583,7 @@ private fun Btn(text: String, icon: ImageVector? = null, kind: Kind = Kind.Secon
     val cs = MaterialTheme.colorScheme
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(50)
     val (bg, fg) = when (kind) {
         Kind.Primary -> (if (danger) cs.error else cs.primary).let { if (hovered) it.copy(alpha = 0.88f) else it } to (if (danger) Color.White else cs.onPrimary)
         Kind.Secondary -> (if (hovered) cs.surfaceContainer else cs.background) to (if (danger) cs.error else cs.onSurface)
@@ -592,7 +593,7 @@ private fun Btn(text: String, icon: ImageVector? = null, kind: Kind = Kind.Secon
         Modifier.height(36.dp).clip(shape).background(bg)
             .then(if (kind == Kind.Secondary) Modifier.border(1.dp, cs.outlineVariant, shape) else Modifier)
             .hoverable(hover).clickable(enabled = enabled, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val c = if (enabled) fg else fg.copy(alpha = 0.45f)
@@ -607,7 +608,7 @@ private fun IconBtn(icon: ImageVector, description: String, onClick: () -> Unit)
     val hovered by hover.collectIsHoveredAsState()
     val cs = MaterialTheme.colorScheme
     Box(
-        Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)).background(if (hovered) cs.surfaceContainer else Color.Transparent)
+        Modifier.size(30.dp).clip(CircleShape).background(if (hovered) cs.surfaceContainer else Color.Transparent)
             .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, description, Modifier.size(15.dp), tint = if (hovered) cs.onSurface else cs.onSurfaceVariant) }
@@ -619,7 +620,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, badge: 
     val hovered by hover.collectIsHoveredAsState()
     val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
+        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(50))
             .background(if (selected) cs.surfaceContainerHigh else if (hovered) cs.surfaceContainer else Color.Transparent)
             .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -635,7 +636,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, badge: 
 private fun Section(title: String?, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (title != null) Caption(title)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)), content = content)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)), content = content)
     }
 }
 
@@ -683,12 +684,12 @@ private fun FormRow(label: String, help: String?, control: @Composable () -> Uni
 @Composable
 private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.height(36.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(Modifier.height(36.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainer).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEach { (value, label) ->
             val on = value == selected
             Box(
-                Modifier.fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (on) cs.background else Color.Transparent)
-                    .then(if (on) Modifier.border(1.dp, cs.outlineVariant, RoundedCornerShape(4.dp)) else Modifier)
+                Modifier.fillMaxHeight().clip(RoundedCornerShape(50)).background(if (on) cs.background else Color.Transparent)
+                    .then(if (on) Modifier.border(1.dp, cs.outlineVariant, RoundedCornerShape(50)) else Modifier)
                     .clickable { onSelect(value) }.pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) cs.onSurface else cs.onSurfaceVariant) }
@@ -704,7 +705,7 @@ private fun Input(value: String, onChange: (String) -> Unit, placeholder: String
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
         modifier = modifier.height(36.dp),
         decorationBox = { field ->
-            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(6.dp)).background(cs.background).padding(horizontal = 10.dp),
+            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(50)).border(1.dp, cs.outlineVariant, RoundedCornerShape(50)).background(cs.background).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant)
                 Box(Modifier.weight(1f)) {
@@ -732,7 +733,7 @@ private fun Toggle(on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
 private fun Modal(title: String, subtitle: String? = null, onDismiss: () -> Unit, actions: @Composable RowScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
-        Surface(color = cs.background, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, cs.outlineVariant), shadowElevation = 16.dp, modifier = Modifier.width(460.dp)) {
+        Surface(color = cs.background, shape = RoundedCornerShape(28.dp), border = BorderStroke(1.dp, cs.outlineVariant), shadowElevation = 16.dp, modifier = Modifier.width(460.dp)) {
             Column {
                 Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -774,7 +775,7 @@ private fun Glyph(icon: ImageVector) = Icon(icon, null, Modifier.size(16.dp), ti
 @Composable
 private fun Tag(text: String, tone: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, style = MaterialTheme.typography.labelSmall, color = tone,
-        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(tone.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp))
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(tone.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -807,9 +808,9 @@ private val AppIcon: ImageVector = ImageVector.Builder("PocketCode", 32.dp, 32.d
     path(fill = SolidColor(Color.White)) { moveTo(14f, 8f); lineTo(18f, 8f); lineTo(18f, 24f); lineTo(14f, 24f); close() }
 }.build()
 
-// The phone app's colours: Nord, with its aurora green and yellow for status (deeper shades on the light theme).
+// The phone app's colours: parchment and ink, with its mint and gold for status (deeper shades on the light theme).
 private val isDark @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
-private val Green @Composable get() = if (isDark) Color(0xFFA3BE8C) else Color(0xFF4F7A3A)
+private val Green @Composable get() = if (isDark) Color(0xFF8EE3B5) else Color(0xFF2E7D55)
 /** As the phone files them: a session in <project>/.claude/worktrees/<name> belongs to <project>. */
 private val worktreeDir = Regex("^(.*)/\\.claude/worktrees/([^/]+)$")
 private fun projectOf(dir: String) = dir.replace('\\', '/').trimEnd('/').let { d -> worktreeDir.matchEntire(d)?.groupValues?.get(1) ?: d }
@@ -818,45 +819,48 @@ private fun worktreeOf(dir: String) = worktreeDir.matchEntire(dir.replace('\\', 
 /** Same list and order as the phone's Aurora.of, so a project has one colour on both. */
 @Composable
 private fun projectColor(key: String): Color {
-    val dark = listOf(0xFF88C0D0, 0xFFA3BE8C, 0xFFD08770, 0xFFB48EAD, 0xFF8FBCBB, 0xFFEBCB8B, 0xFF81A1C1, 0xFFBF616A)
-    val light = listOf(0xFF3F7F94, 0xFF5E7F45, 0xFFB0603F, 0xFF8A5F84, 0xFF3F8A87, 0xFF9A7A22, 0xFF4F6F96, 0xFFA8434E)
+    val dark = listOf(0xFFA0B5EB, 0xFF8EE3B5, 0xFFFF9473, 0xFFECDA98, 0xFFC4AEF0, 0xFFF5A45B, 0xFF8FD0D8, 0xFFF08DA0)
+    val light = listOf(0xFF2B59D1, 0xFF2E7D55, 0xFFC2502B, 0xFF8A6D12, 0xFF7048B8, 0xFFB35A00, 0xFF237A85, 0xFFB23A57)
     return Color((if (isDark) dark else light)[Math.floorMod(key.lowercase().hashCode(), dark.size)])
 }
-private val Amber @Composable get() = if (isDark) Color(0xFFEBCB8B) else Color(0xFF94701A)
+private val Amber @Composable get() = if (isDark) Color(0xFFECDA98) else Color(0xFF8A6D12)
 
 internal val DarkColors: ColorScheme = darkColorScheme(
-    primary = Color(0xFF88C0D0), onPrimary = Color(0xFF242933), primaryContainer = Color(0xFF1F3A45), onPrimaryContainer = Color(0xFFB3ECFC),
-    background = Color(0xFF000000), onBackground = Color(0xFFECEFF4), surface = Color(0xFF000000), onSurface = Color(0xFFECEFF4),
-    onSurfaceVariant = Color(0xFFA9B2C3), outline = Color(0xFF4C566A), outlineVariant = Color(0xFF262B35), error = Color(0xFFBF616A),
-    surfaceContainerLowest = Color(0xFF000000), surfaceContainerLow = Color(0xFF0C0E12), surfaceContainer = Color(0xFF13161C),
-    surfaceContainerHigh = Color(0xFF1B1F27), surfaceContainerHighest = Color(0xFF242933),
+    primary = Color(0xFFA0B5EB), onPrimary = Color(0xFF0F2257), primaryContainer = Color(0xFF2B59D1), onPrimaryContainer = Color(0xFFF6F3F1),
+    background = Color(0xFF161514), onBackground = Color(0xFFF6F3F1), surface = Color(0xFF161514), onSurface = Color(0xFFF6F3F1),
+    onSurfaceVariant = Color(0xFFA7A4A3), outline = Color(0xFF797776), outlineVariant = Color(0xFF3A3836), error = Color(0xFFFFB4AB),
+    surfaceContainerLowest = Color(0xFF100F0F), surfaceContainerLow = Color(0xFF1C1B1A), surfaceContainer = Color(0xFF211F1E),
+    surfaceContainerHigh = Color(0xFF2A2827), surfaceContainerHighest = Color(0xFF343130),
 )
 
 internal val LightColors: ColorScheme = lightColorScheme(
-    primary = Color(0xFF5E81AC), onPrimary = Color.White, primaryContainer = Color(0xFFD2E4FF), onPrimaryContainer = Color(0xFF234970),
-    background = Color(0xFFECEFF4), onBackground = Color(0xFF2E3440), surface = Color(0xFFECEFF4), onSurface = Color(0xFF2E3440),
-    onSurfaceVariant = Color(0xFF4C566A), outline = Color(0xFF7B88A1), outlineVariant = Color(0xFFD8DEE9), error = Color(0xFFBF616A),
-    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFE5E9F0), surfaceContainer = Color(0xFFDFE4EC),
-    surfaceContainerHigh = Color(0xFFD8DEE9), surfaceContainerHighest = Color(0xFFCFD6E3),
+    primary = Color(0xFF2B59D1), onPrimary = Color(0xFFF6F3F1), primaryContainer = Color(0xFFCFDAF5), onPrimaryContainer = Color(0xFF173B95),
+    background = Color(0xFFF6F3F1), onBackground = Color(0xFF242424), surface = Color(0xFFF6F3F1), onSurface = Color(0xFF242424),
+    onSurfaceVariant = Color(0xFF4E4D4D), outline = Color(0xFF797776), outlineVariant = Color(0xFFCECAC8), error = Color(0xFFB3261E),
+    surfaceContainerLowest = Color(0xFFFCFBFA), surfaceContainerLow = Color(0xFFF0ECE9), surfaceContainer = Color(0xFFEBE7E4),
+    surfaceContainerHigh = Color(0xFFE6E1DE), surfaceContainerHighest = Color(0xFFDEDAD7),
 )
 
-/** The phone app's fonts, Plus Jakarta Sans and Geist Mono (SIL OFL), from the app's own font folder. */
+/** The phone app's fonts, JetBrains Mono and Newsreader (SIL OFL), from the app's own font folder. */
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun variable(file: String, vararg weights: FontWeight): FontFamily {
+private fun variable(file: String, vararg weights: FontWeight, opsz: Float? = null): FontFamily {
     val data = BridgeUi::class.java.getResourceAsStream("/fonts/$file")?.use { it.readBytes() } ?: return FontFamily.Default
     return FontFamily(weights.map { w ->
-        androidx.compose.ui.text.platform.Font("$file-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+        androidx.compose.ui.text.platform.Font("$file-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(*listOfNotNull(
+            androidx.compose.ui.text.font.FontVariation.weight(w.weight), opsz?.let { androidx.compose.ui.text.font.FontVariation.Setting("opsz", it) },
+        ).toTypedArray()))
     })
 }
-private val Sans = variable("plus_jakarta_sans.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
-internal val Mono = variable("geist_mono.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+internal val Mono = variable("jetbrains_mono.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
+private val Serif = variable("newsreader.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, opsz = 36f)
 
 private val Type = Typography().let { t ->
-    fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) = TextStyle(fontFamily = Sans, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
+    fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6, family: FontFamily = Mono) =
+        TextStyle(fontFamily = family, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = (-0.02).em)
     t.copy(
-        titleLarge = s(24, FontWeight.SemiBold, 32), titleMedium = s(18, FontWeight.SemiBold), titleSmall = s(16, FontWeight.Medium),
-        bodyLarge = s(16), bodyMedium = s(15, line = 22), bodySmall = s(14, line = 20),
-        labelLarge = s(15, FontWeight.Medium), labelMedium = s(14, FontWeight.Medium), labelSmall = s(13, FontWeight.Medium, 18),
+        titleLarge = s(30, line = 36, family = Serif), titleMedium = s(21, FontWeight.Medium, family = Serif), titleSmall = s(15, FontWeight.Medium),
+        bodyLarge = s(15, line = 22), bodyMedium = s(14, line = 21), bodySmall = s(13, line = 19),
+        labelLarge = s(14, FontWeight.Medium), labelMedium = s(13), labelSmall = s(12, line = 17),
     )
 }
 

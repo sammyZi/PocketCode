@@ -98,9 +98,8 @@ fun SettingsScreen() {
         ) {
             Text(
                 "Settings",
-                fontFamily = Sans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 34.sp,
+                fontFamily = Serif,
+                fontSize = 40.sp,
                 letterSpacing = (-0.02).em,
                 modifier = Modifier.padding(horizontal = Space.xs),
             )
@@ -115,7 +114,7 @@ fun SettingsScreen() {
                 Spacer(Modifier.height(Space.m))
                 Group {
                     Item(
-                        Lucide.Paintbrush, "Wallpaper colors", "Use Material You colors instead of Nord",
+                        Lucide.Paintbrush, "Wallpaper colors", "Use Material You colors instead of parchment",
                         Modifier.toggleable(prefs.dynamicColor, role = Role.Switch) { on -> app.scope.launch { app.store.setDynamicColor(on) } },
                     ) { Switch(prefs.dynamicColor, onCheckedChange = null) }
                 }
@@ -246,9 +245,9 @@ private fun ThemeTile(mode: ThemeMode, selected: Boolean, modifier: Modifier, on
 
 /** A miniature app screen: header bar, a message card with two lines, and an accent button. */
 private fun DrawScope.mock(light: Boolean, accent: Color) {
-    val bg = if (light) Color(0xFFECEFF4) else Color.Black
-    val card = if (light) Color(0xFFD8DEE9) else Color(0xFF1B1F27)
-    val line = if (light) Color(0xFFB8C1D1) else Color(0xFF3B4252)
+    val bg = if (light) Color(0xFFF6F3F1) else Color(0xFF161514)
+    val card = if (light) Color(0xFFE6E1DE) else Color(0xFF2A2827)
+    val line = if (light) Color(0xFFCECAC8) else Color(0xFF3A3836)
     drawRect(bg)
     val w = size.width
     val h = size.height

@@ -86,11 +86,11 @@ import kotlin.math.absoluteValue
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Nord, following the app's theme. Light: Snow Storm paper, Polar Night ink. Dark: the app's black, Snow Storm ink.
+// The app's parchment and ink. Light: parchment paper, off-black ink. Dark: warm near-black, parchment ink.
 private val LocalDark = staticCompositionLocalOf { false }
-private val Paper @Composable get() = if (LocalDark.current) Color(0xFF000000) else Color(0xFFECEFF4)
-private val Ink @Composable get() = if (LocalDark.current) Color(0xFFECEFF4) else Color(0xFF2E3440)
-private val Muted @Composable get() = if (LocalDark.current) Color(0xFFA9B1C1) else Color(0xFF4C566A)
+private val Paper @Composable get() = if (LocalDark.current) Color(0xFF161514) else Color(0xFFF6F3F1)
+private val Ink @Composable get() = if (LocalDark.current) Color(0xFFF6F3F1) else Color(0xFF242424)
+private val Muted @Composable get() = if (LocalDark.current) Color(0xFFA7A4A3) else Color(0xFF4E4D4D)
 
 private data class Page(
     val eyebrow: String,
@@ -103,15 +103,15 @@ private data class Page(
 
 private val pages = listOf(
     Page("REMOTE", "Your agent,\nin your pocket.", "Start a task in OpenCode, walk away, and keep steering it from the couch. Replies, tools and diffs stream in live.",
-        Color(0xFF88C0D0), R.drawable.doodle_pocket_ink, R.drawable.doodle_pocket_accent),
+        Color(0xFFA0B5EB), R.drawable.doodle_pocket_ink, R.drawable.doodle_pocket_accent),
     Page("APPROVALS", "Nothing runs\nwithout you.", "Shell commands and edits wait for your yes. Risky ones need a hold and your fingerprint.",
-        Color(0xFFB48EAD), R.drawable.doodle_calm_ink, R.drawable.doodle_calm_accent),
+        Color(0xFFFF9473), R.drawable.doodle_calm_ink, R.drawable.doodle_calm_accent),
     Page("PRIVATE", "Straight to\nyour machine.", "Run pocketcode on your computer, then scan its QR or pick it from your Wi-Fi. No account, no cloud relay.",
-        Color(0xFFA3BE8C), R.drawable.doodle_setup_ink, R.drawable.doodle_setup_accent),
+        Color(0xFF8EE3B5), R.drawable.doodle_setup_ink, R.drawable.doodle_setup_accent),
 )
 
 /**
- * Illustrated onboarding in Nord, light or dark with the app: an Open Doodles character (CC0) tinted with the page's accent, on a
+ * Illustrated onboarding in the app's parchment palette, light or dark with the app: an Open Doodles character (CC0) tinted with the page's accent, on a
  * slowly breathing blob, with a small card cut from the real UI so each promise has something concrete next to it.
  */
 @Composable
@@ -184,7 +184,7 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
             color = lerp(p.accent, Ink, 0.45f),
         )
         Spacer(Modifier.height(Space.m))
-        Text(p.title, color = Ink, fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 42.sp, letterSpacing = (-0.02).em)
+        Text(p.title, color = Ink, fontFamily = Serif, fontSize = 42.sp, lineHeight = 46.sp, letterSpacing = (-0.02).em)
         Spacer(Modifier.height(Space.m))
         Text(p.body, style = MaterialTheme.typography.bodyLarge, color = Muted, modifier = Modifier.widthIn(max = 480.dp))
         Spacer(Modifier.height(36.dp))
@@ -199,9 +199,9 @@ private val grain: androidx.compose.ui.graphics.ImageBitmap by lazy {
     android.graphics.Bitmap.createBitmap(px, n, n, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
-/** Blue into teal across the top, sinking into black lower down, with grain over all of it. */
+/** Lake blue into coral across the top, sinking into black lower down, with grain over all of it. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.grainyGradient() {
-    drawRect(Brush.linearGradient(listOf(Color(0xFF2D55C2), Color(0xFF2A8FC0), Color(0xFF2BB0B2)), Offset.Zero, Offset(size.width, size.height * 0.35f)))
+    drawRect(Brush.linearGradient(listOf(Color(0xFF2B59D1), Color(0xFF5A6FD3), Color(0xFFC2502B)), Offset.Zero, Offset(size.width, size.height * 0.35f)))
     drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.15f), 0.4f to Color.Black.copy(alpha = 0.7f), 0.7f to Color.Black, 1f to Color.Black))
     drawRect(ShaderBrush(ImageShader(grain, TileMode.Repeated, TileMode.Repeated)))
 }
@@ -259,10 +259,10 @@ private fun Progress(pager: PagerState, modifier: Modifier) {
 private fun Snippet(modifier: Modifier, lines: List<@Composable () -> Unit>) =
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) { lines.forEach { it() } }
 
-// Aurora green and red: darkened to read on Snow Storm paper, as they are on black.
-private val Added @Composable get() = if (LocalDark.current) Color(0xFFA3BE8C) else Color(0xFF4E7F3A)
-private val Removed @Composable get() = if (LocalDark.current) Color(0xFFD08770) else Color(0xFFB0464F)
-private val Frost @Composable get() = if (LocalDark.current) Color(0xFF88C0D0) else Color(0xFF5E81AC)
+// Mint and coral: deeper shades to read on parchment, the pastels on dark.
+private val Added @Composable get() = if (LocalDark.current) Color(0xFF8EE3B5) else Color(0xFF2E7D55)
+private val Removed @Composable get() = if (LocalDark.current) Color(0xFFFF9473) else Color(0xFFB3261E)
+private val Frost @Composable get() = if (LocalDark.current) Color(0xFFA0B5EB) else Color(0xFF2B59D1)
 
 /** A tool that finished: a small filled check, the tool's name, what it touched, then its result. */
 @Composable

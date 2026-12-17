@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="stylesheet" href="xterm.css">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #161514; overflow: hidden; }
   #t { position: absolute; inset: 4px 6px 0 6px; }
 </style>
 </head>
@@ -17,11 +17,11 @@
   // xterm.js renders the OpenCode PTY; Kotlin owns the (pinned TLS) socket and talks to this page through `Android`.
   const term = new Terminal({
     fontFamily: 'monospace', fontSize: 13, cursorBlink: true, scrollback: 5000, allowProposedApi: true,
-    theme: { // Nord
-      background: '#000000', foreground: '#D8DEE9', cursor: '#88C0D0', selectionBackground: '#434C5E',
-      black: '#3B4252', red: '#BF616A', green: '#A3BE8C', yellow: '#EBCB8B', blue: '#81A1C1', magenta: '#B48EAD', cyan: '#88C0D0', white: '#E5E9F0',
-      brightBlack: '#4C566A', brightRed: '#BF616A', brightGreen: '#A3BE8C', brightYellow: '#EBCB8B', brightBlue: '#81A1C1',
-      brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4',
+    theme: { // the app's dark parchment palette
+      background: '#161514', foreground: '#E6E1DE', cursor: '#A0B5EB', selectionBackground: '#3A3836',
+      black: '#343130', red: '#FF9473', green: '#8EE3B5', yellow: '#ECDA98', blue: '#A0B5EB', magenta: '#C4AEF0', cyan: '#8FD0D8', white: '#E6E1DE',
+      brightBlack: '#797776', brightRed: '#FFB09A', brightGreen: '#A7FCCD', brightYellow: '#F3E6B5', brightBlue: '#CFDAF5',
+      brightMagenta: '#DCCDF7', brightCyan: '#B5E4EA', brightWhite: '#F6F3F1',
     },
   });
   window.onerror = (m, src, line) => Android.log('error: ' + m + ' at ' + line);
