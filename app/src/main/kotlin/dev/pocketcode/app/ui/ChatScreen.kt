@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -55,8 +54,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -324,15 +321,15 @@ fun ChatScreen(
                 actions = {
                     // A terminal on the computer: OpenCode's, or the bridge's own; changes and files come from git and the disk.
                     if (hasOpenCode || !client.server.direct) IconButton(onClick = onTerminal) { Icon(rememberVectorPainter(Lucide.Terminal), "Terminal") }
-                    IconButton(onClick = onDiff) {
-                        // A small accent pill off the icon's corner, not the error-red blob over it.
-                        BadgedBox(badge = {
-                            if (chat.diff.isNotEmpty()) Badge(
-                                Modifier.offset(x = 6.dp, y = (-2).dp),
-                                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ) { Text(if (chat.diff.size > 99) "99+" else "${chat.diff.size}") }
-                        }) {
-                            Icon(rememberVectorPainter(Lucide.FileDiff), "Changed files")
+                    // With changes, the count sits beside the icon in a pill; a badge on the corner always covers part of the icon.
+                    if (chat.diff.isEmpty()) IconButton(onClick = onDiff) { Icon(rememberVectorPainter(Lucide.FileDiff), "Changed files") }
+                    else Surface(
+                        onClick = onDiff, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.padding(horizontal = 4.dp).semantics { contentDescription = "${chat.diff.size} changed files" },
+                    ) {
+                        Row(Modifier.padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(rememberVectorPainter(Lucide.FileDiff), null, Modifier.size(18.dp))
+                            Text(if (chat.diff.size > 99) "99+" else "${chat.diff.size}", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     Box {

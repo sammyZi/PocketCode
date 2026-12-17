@@ -136,9 +136,9 @@ private fun variable(res: Int, weights: List<FontWeight>) = FontFamily(
 /** The bottom dock's warm film: a peach glow on parchment, a warm brown on dark, like the light at the page's top. */
 val DockWarm @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF3A2A21) else Color(0xFFF8E2CC)
 
-/** Inter for text and titles, JetBrains Mono for code; both SIL OFL (see /licenses). */
-val Sans = variable(R.font.inter, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
-val Mono = variable(R.font.jetbrains_mono, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
+/** Plus Jakarta Sans for text and titles, Geist Mono for code; both SIL OFL (see /licenses). */
+val Sans = variable(R.font.plus_jakarta_sans, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
+val Mono = variable(R.font.geist_mono, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
 
 private val PocketType = Typography().run {
     fun TextStyle.sans(w: FontWeight? = null, track: Double = 0.0) = copy(fontFamily = Sans, fontWeight = w ?: fontWeight, letterSpacing = track.em)
@@ -148,7 +148,7 @@ private val PocketType = Typography().run {
         headlineLarge = headlineLarge.sans(FontWeight.SemiBold, -0.02), headlineMedium = headlineMedium.sans(FontWeight.SemiBold, -0.02),
         headlineSmall = headlineSmall.sans(FontWeight.SemiBold, -0.015),
         titleLarge = titleLarge.sans(FontWeight.SemiBold, -0.01), titleMedium = titleMedium.sans(FontWeight.SemiBold), titleSmall = titleSmall.sans(FontWeight.Medium),
-        bodyLarge = bodyLarge.sans(track = -0.005), bodyMedium = bodyMedium.sans(), bodySmall = bodySmall.sans(),
+        bodyLarge = bodyLarge.sans(), bodyMedium = bodyMedium.sans(), bodySmall = bodySmall.sans(),
         labelLarge = labelLarge.sans(FontWeight.SemiBold), labelMedium = labelMedium.sans(FontWeight.Medium), labelSmall = labelSmall.sans(FontWeight.Medium, 0.01),
     )
 }

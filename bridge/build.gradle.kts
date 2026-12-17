@@ -87,4 +87,4 @@ val jpackage by tasks.registering(Exec::class) {
 
 
 // The phone app's text font, so the window looks like the app (one copy, in the app's res/font).
-tasks.processResources { from("../app/src/main/res/font") { include("inter.ttf"); into("fonts") } }
+tasks.processResources { from("../app/src/main/res/font") { include("plus_jakarta_sans.ttf", "geist_mono.ttf"); into("fonts") } }

@@ -841,22 +841,18 @@ internal val LightColors: ColorScheme = lightColorScheme(
     surfaceContainerHigh = Color(0xFFE6E1DE), surfaceContainerHighest = Color(0xFFDEDAD7),
 )
 
-/** The phone app's font, JetBrains Mono (SIL OFL), as JetBrains' static cuts: they're hinted, the variable font isn't and reads soft on Windows. */
-internal val Mono = listOf(FontWeight.Normal to "Regular", FontWeight.Medium to "Medium", FontWeight.SemiBold to "SemiBold", FontWeight.Bold to "Bold")
-    .mapNotNull { (w, name) ->
-        BridgeUi::class.java.getResourceAsStream("/fonts/JetBrainsMono-$name.ttf")?.use { androidx.compose.ui.text.platform.Font("JetBrainsMono-$name", it.readBytes(), w) }
-    }
-    .let { if (it.isEmpty()) FontFamily.Default else FontFamily(it) }
-
-/** The phone app's text font, Inter (SIL OFL), from the app's own font folder. */
+/** The phone app's fonts, Plus Jakarta Sans and Geist Mono (SIL OFL), from the app's own font folder. */
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private val Sans = BridgeUi::class.java.getResourceAsStream("/fonts/inter.ttf")?.use { it.readBytes() }?.let { data ->
-    FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
-        androidx.compose.ui.text.platform.Font("inter-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+private fun variable(file: String): FontFamily {
+    val data = BridgeUi::class.java.getResourceAsStream("/fonts/$file")?.use { it.readBytes() } ?: return FontFamily.Default
+    return FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
+        androidx.compose.ui.text.platform.Font("$file-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
     })
-} ?: FontFamily.Default
+}
+private val Sans = variable("plus_jakarta_sans.ttf")
+internal val Mono = variable("geist_mono.ttf")
 
-// Inter's variable font ships unhinted; forcing the auto-hinter keeps it crisp on Windows at UI sizes.
+// Both are variable fonts and ship unhinted; forcing the auto-hinter keeps it crisp on Windows at UI sizes.
 // Lazy, like Type: main() loads this file before Compose's text engine exists, and building these then crashes the launch.
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private val Crisp by lazy { androidx.compose.ui.text.PlatformTextStyle(
