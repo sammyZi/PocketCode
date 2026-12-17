@@ -129,25 +129,27 @@ object Aurora {
 }
 
 @OptIn(ExperimentalTextApi::class)
-private fun variable(res: Int, weights: List<FontWeight>, vararg extra: FontVariation.Setting) = FontFamily(
-    weights.map { Font(res, it, variationSettings = FontVariation.Settings(FontVariation.weight(it.weight), *extra)) },
+private fun variable(res: Int, weights: List<FontWeight>) = FontFamily(
+    weights.map { Font(res, it, variationSettings = FontVariation.Settings(FontVariation.weight(it.weight))) },
 )
 
-/** JetBrains Mono for all running text and Newsreader for titles, both SIL OFL (see /licenses). */
+/** The bottom dock's warm film: a peach glow on parchment, a warm brown on dark, like the light at the page's top. */
+val DockWarm @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF3A2A21) else Color(0xFFF8E2CC)
+
+/** JetBrains Mono for all text, titles included (SIL OFL, see /licenses). */
 val Mono = variable(R.font.jetbrains_mono, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
-val Serif = variable(R.font.newsreader, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold), FontVariation.Setting("opsz", 36f))
 
 private val PocketType = Typography().run {
-    fun TextStyle.serif() = copy(fontFamily = Serif, fontWeight = FontWeight.Normal, letterSpacing = (-0.02).em)
+    fun TextStyle.title() = copy(fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em)
     fun TextStyle.mono(w: FontWeight = FontWeight.Normal, size: Int? = null, line: Int? = null, track: Double = -0.02) = copy(
         fontFamily = Mono, fontWeight = w, letterSpacing = track.em,
         fontSize = size?.sp ?: fontSize, lineHeight = line?.sp ?: lineHeight,
     )
     copy(
-        displayLarge = displayLarge.serif(), displayMedium = displayMedium.serif(), displaySmall = displaySmall.serif(),
-        headlineLarge = headlineLarge.serif(), headlineMedium = headlineMedium.serif(), headlineSmall = headlineSmall.serif(),
-        titleLarge = titleLarge.serif().copy(fontSize = 24.sp, lineHeight = 30.sp),
-        titleMedium = titleMedium.serif().copy(fontWeight = FontWeight.Medium, fontSize = 18.sp, lineHeight = 24.sp),
+        displayLarge = displayLarge.title(), displayMedium = displayMedium.title(), displaySmall = displaySmall.title(),
+        headlineLarge = headlineLarge.title(), headlineMedium = headlineMedium.title(), headlineSmall = headlineSmall.title(),
+        titleLarge = titleLarge.title().copy(fontSize = 21.sp, lineHeight = 28.sp),
+        titleMedium = titleMedium.title().copy(fontSize = 16.sp, lineHeight = 22.sp),
         titleSmall = titleSmall.mono(FontWeight.Medium),
         // Monospace runs wide, so body text sits a step under Material's sizes.
         bodyLarge = bodyLarge.mono(size = 15, line = 22, track = -0.025), bodyMedium = bodyMedium.mono(size = 14, line = 20),

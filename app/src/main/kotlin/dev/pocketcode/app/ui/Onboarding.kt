@@ -184,7 +184,7 @@ private fun PageView(p: Page, pager: PagerState, index: Int) {
             color = lerp(p.accent, Ink, 0.45f),
         )
         Spacer(Modifier.height(Space.m))
-        Text(p.title, color = Ink, fontFamily = Serif, fontSize = 42.sp, lineHeight = 46.sp, letterSpacing = (-0.02).em)
+        Text(p.title, color = Ink, fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.04).em)
         Spacer(Modifier.height(Space.m))
         Text(p.body, style = MaterialTheme.typography.bodyLarge, color = Muted, modifier = Modifier.widthIn(max = 480.dp))
         Spacer(Modifier.height(36.dp))

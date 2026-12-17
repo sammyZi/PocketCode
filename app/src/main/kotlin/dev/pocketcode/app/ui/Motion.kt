@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
@@ -44,9 +45,9 @@ val LocalHaze = compositionLocalOf<HazeState?> { null }
  * still come through. A thin film over a real blur is what reads as frost; a thick one just looks like a solid bar.
  */
 @Composable
-fun Modifier.glass(film: Float = 0.3f): Modifier {
+fun Modifier.glass(film: Float = 0.3f, tint: Color = MaterialTheme.colorScheme.surfaceContainer): Modifier {
     val cs = MaterialTheme.colorScheme
-    val haze = LocalHaze.current ?: return background(cs.surfaceContainer)
+    val haze = LocalHaze.current ?: return background(tint)
     // All, not the default Behind: the chat's source sits inside the app-wide source at the same level, and Behind
     // skipped it, so nothing was blurred.
     return hazeBlur(
@@ -55,7 +56,7 @@ fun Modifier.glass(film: Float = 0.3f): Modifier {
             blurRadius(20.dp)
             noiseFactor(0f)
             backgroundColor(cs.background)
-            colorEffects(listOf(dev.chrisbanes.haze.blur.HazeColorEffect.tint(cs.surfaceContainer.copy(alpha = film))))
+            colorEffects(listOf(dev.chrisbanes.haze.blur.HazeColorEffect.tint(tint.copy(alpha = film))))
         },
     )
 }

@@ -42,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -261,8 +260,9 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                     // Filter chips by app, once more than one app is on the paired computers. The choice is kept.
                     val apps = CodingApp.entries.filter { a -> clients.any { a.id in it.apps } || rows.any { it.session.agent == a.id } }
                     if (apps.size > 1) item(key = "filter") {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.m, vertical = Space.xs),
+                        // Wraps instead of scrolling, so every app's chip is always in view.
+                        androidx.compose.foundation.layout.FlowRow(
+                            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.xs),
                             horizontalArrangement = Arrangement.spacedBy(Space.s),
                         ) {
                             AppChip("All", null, filter == "all") { scope.launch { app.store.setAppFilter("all") } }

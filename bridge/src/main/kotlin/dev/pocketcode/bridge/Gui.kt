@@ -841,24 +841,18 @@ internal val LightColors: ColorScheme = lightColorScheme(
     surfaceContainerHigh = Color(0xFFE6E1DE), surfaceContainerHighest = Color(0xFFDEDAD7),
 )
 
-/** The phone app's fonts, JetBrains Mono and Newsreader (SIL OFL), from the app's own font folder. */
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun variable(file: String, vararg weights: FontWeight, opsz: Float? = null): FontFamily {
-    val data = BridgeUi::class.java.getResourceAsStream("/fonts/$file")?.use { it.readBytes() } ?: return FontFamily.Default
-    return FontFamily(weights.map { w ->
-        androidx.compose.ui.text.platform.Font("$file-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(*listOfNotNull(
-            androidx.compose.ui.text.font.FontVariation.weight(w.weight), opsz?.let { androidx.compose.ui.text.font.FontVariation.Setting("opsz", it) },
-        ).toTypedArray()))
-    })
-}
-internal val Mono = variable("jetbrains_mono.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
-private val Serif = variable("newsreader.ttf", FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, opsz = 36f)
+/** The phone app's font, JetBrains Mono (SIL OFL), as JetBrains' static cuts: they're hinted, the variable font isn't and reads soft on Windows. */
+internal val Mono = listOf(FontWeight.Normal to "Regular", FontWeight.Medium to "Medium", FontWeight.SemiBold to "SemiBold", FontWeight.Bold to "Bold")
+    .mapNotNull { (w, name) ->
+        BridgeUi::class.java.getResourceAsStream("/fonts/JetBrainsMono-$name.ttf")?.use { androidx.compose.ui.text.platform.Font("JetBrainsMono-$name", it.readBytes(), w) }
+    }
+    .let { if (it.isEmpty()) FontFamily.Default else FontFamily(it) }
 
 private val Type = Typography().let { t ->
     fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6, family: FontFamily = Mono) =
         TextStyle(fontFamily = family, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = (-0.02).em)
     t.copy(
-        titleLarge = s(30, line = 36, family = Serif), titleMedium = s(21, FontWeight.Medium, family = Serif), titleSmall = s(15, FontWeight.Medium),
+        titleLarge = s(26, FontWeight.Medium, 34), titleMedium = s(18, FontWeight.Medium), titleSmall = s(15, FontWeight.Medium),
         bodyLarge = s(15, line = 22), bodyMedium = s(14, line = 21), bodySmall = s(13, line = 19),
         labelLarge = s(14, FontWeight.Medium), labelMedium = s(13), labelSmall = s(12, line = 17),
     )

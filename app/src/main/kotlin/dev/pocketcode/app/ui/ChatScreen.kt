@@ -241,8 +241,10 @@ fun ChatScreen(
     var loaded by remember(sessionId) { mutableStateOf(false) }
     var loadError by remember(sessionId) { mutableStateOf<String?>(null) }
     var retry by remember(sessionId) { mutableStateOf(0) }
-    LaunchedEffect(sessionId, retry) {
+    // Offline, there's nothing to ask: the offline card shows instead, and the history loads once the computer is back.
+    LaunchedEffect(sessionId, retry, online) {
         loaded = false; loadError = null
+        if (!online) return@LaunchedEffect
         runCatching { client.open(sessionId) }.onFailure { loadError = it.message ?: "The computer didn't answer" }
         loaded = true
     }
@@ -292,7 +294,7 @@ fun ChatScreen(
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
-                Messages(chat, loaded, loadError, { retry++ }, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff, onOpenFile) { held = it }
+                Messages(chat, loaded, loadError, { if (online) retry++ else client.reconnect() }, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff, onOpenFile, offline = !online) { held = it }
             }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
@@ -504,10 +506,33 @@ fun ChatScreen(
     }
 }
 
+/** The computer can't be reached: an illustration and a calm word, not the connection's error text. */
+@Composable
+private fun OfflineCard(onRetry: () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.widthIn(max = 260.dp).fillMaxWidth()) {
+        val art = Modifier.fillMaxWidth()
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(dev.pocketcode.app.R.drawable.doodle_calm_accent), null, art,
+            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(cs.primary.copy(alpha = 0.55f)),
+        )
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(dev.pocketcode.app.R.drawable.doodle_calm_ink), null, art,
+            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(cs.onSurface),
+        )
+    }
+    Text("Your computer is offline", style = MaterialTheme.typography.headlineSmall)
+    Text(
+        "Open PocketCode on your computer and keep it on the same network. This chat comes back on its own once it's reachable.",
+        color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+    androidx.compose.material3.FilledTonalButton(onClick = onRetry) { Text("Try again") }
+}
+
 @Composable
 internal fun Messages(
     chat: ChatState, loaded: Boolean, loadError: String?, onRetry: () -> Unit, modifier: Modifier, padding: PaddingValues,
-    onDiff: () -> Unit, onOpenFile: (String) -> Unit, onHold: (TextItem) -> Unit,
+    onDiff: () -> Unit, onOpenFile: (String) -> Unit, offline: Boolean = false, onHold: (TextItem) -> Unit,
 ) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
@@ -515,14 +540,16 @@ internal fun Messages(
     SideEffect { if (list.firstVisibleItemIndex <= 1) list.requestScrollToItem(0) }
     if (items.isEmpty()) {
         Box(modifier.padding(padding).padding(Space.l), contentAlignment = Alignment.Center) {
-            if (!loaded) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            if (offline) OfflineCard(onRetry)
+            else if (!loaded) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 CircularProgressIndicator()
                 Text("Loading messages…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             // A history that failed to load isn't an empty session: say so, and offer another go.
             else if (loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text("Couldn't load this chat's history", style = MaterialTheme.typography.titleMedium)
-                Text(loadError, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                // A proxy or captive portal can answer with a whole web page: never show that as the reason.
+                if ('<' !in loadError && loadError.length < 200) Text(loadError, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 androidx.compose.material3.FilledTonalButton(onClick = onRetry) { Text("Try again") }
             }
             else Text("Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)

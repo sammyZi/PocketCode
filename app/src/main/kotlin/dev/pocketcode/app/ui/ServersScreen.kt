@@ -336,7 +336,7 @@ private fun BridgeTile(dot: Color?, label: String? = null) {
 fun Link.label(): String = when (this) {
     Link.Online -> "Online"
     Link.Connecting -> "Connecting…"
-    is Link.Offline -> "Offline: $reason"
+    is Link.Offline -> "Offline"
 }
 
 @Composable

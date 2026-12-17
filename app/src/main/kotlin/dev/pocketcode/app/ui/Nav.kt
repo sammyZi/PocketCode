@@ -284,7 +284,7 @@ private fun FloatingNavBar(current: Tab?, onSelect: (Tab) -> Unit) {
         Row(
             Modifier
                 .clip(CircleShape)
-                .glass()
+                .glass(film = 0.75f, tint = DockWarm)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
