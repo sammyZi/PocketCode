@@ -170,7 +170,7 @@ If you need both screens live in one session, use Anthropic's Remote Control ins
 
 ## Licence
 
-MIT. Bundled fonts and assets keep their own licences, in [`licenses/`](licenses):
+[MIT](LICENSE). Bundled fonts and assets keep their own licences, in [`licenses/`](licenses):
 
 - Plus Jakarta Sans and Geist Mono (OFL);
 - xterm.js (MIT);
