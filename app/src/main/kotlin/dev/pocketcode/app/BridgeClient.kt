@@ -184,6 +184,9 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     val sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
     val chats = MutableStateFlow<Map<String, ChatState>>(emptyMap())
     val models = MutableStateFlow<List<ModelInfo>>(emptyList())
+    /** Sessions continued from another agent's chat: the context block their first message carries ([Handoff]). */
+    // ponytail: in memory; an app restart before that first message drops the context.
+    val handoffs = MutableStateFlow<Map<String, String>>(emptyMap())
     // ponytail: per-session model choice lives in memory; persist it when people ask for it to survive restarts.
     val modelChoice = MutableStateFlow<Map<String, ModelRef>>(emptyMap())
     /** What's typed in each chat's box and not sent yet: kept while you look elsewhere. */
@@ -785,7 +788,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
 
     // ---- commands ----
 
-    suspend fun prompt(sessionId: String, text: String, files: List<Attachment> = emptyList()) {
+    suspend fun prompt(sessionId: String, typed: String, files: List<Attachment> = emptyList()) {
+        // A /command stays a command: the context waits for the first real message.
+        val context = handoffs.value[sessionId]?.takeIf { !typed.startsWith("/") }
+        val text = if (context != null) context + typed else typed
+        if (context != null) handoffs.update { it - sessionId }
         if (text.isNotBlank()) chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withLocalPrompt(text)) }
         if (direct) {
             syncChoice(sessionId)
@@ -797,7 +804,11 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
         }
         // Not sent (the connection dropped): take back the optimistic copy, or the chat would wait forever.
         runCatching { send(Command(CommandType.PROMPT, sessionId, toData(Prompt(text, modelChoice.value[sessionId], agentChoice.value[sessionId], files)))) }
-            .onFailure { e -> chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withoutLocal()) }; throw e }
+            .onFailure { e ->
+                chats.update { it + (sessionId to (it[sessionId] ?: ChatState()).withoutLocal()) }
+                if (context != null) handoffs.update { it + (sessionId to context) }
+                throw e
+            }
     }
 
     /** Claude Code sessions (through the bridge): switch the permission mode. */

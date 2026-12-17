@@ -140,6 +140,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 import dev.pocketcode.app.BridgeClient
 import dev.pocketcode.app.ChatState
+import dev.pocketcode.app.Handoff
 import dev.pocketcode.app.Item
 import dev.pocketcode.app.Link
 import dev.pocketcode.app.NoticeItem
@@ -166,6 +167,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import dev.pocketcode.protocol.ModelInfo
 import dev.pocketcode.protocol.ModelRef
 import dev.pocketcode.protocol.ToolCall
 import dev.pocketcode.protocol.ToolStatus
@@ -295,7 +297,9 @@ fun ChatScreen(
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
-                Messages(chat, loaded, loadError, { if (online) retry++ else client.reconnect() }, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff, onOpenFile, offline = !online) { held = it }
+                Messages(chat, loaded, loadError, { if (online) retry++ else client.reconnect() }, Modifier.widthIn(max = Space.maxContent).fillMaxSize(), PaddingValues(top = topH, bottom = bottomH), onDiff, onOpenFile, offline = !online,
+                    emptyHint = client.handoffs.collectAsState().value[sessionId]?.let { c -> Handoff.split(c + " ").first?.first }
+                        ?.let { "Carrying on from $it: your first message takes that conversation along." }) { held = it }
             }
         }
         CompositionLocalProvider(LocalHaze provides chatHaze) {
@@ -507,9 +511,35 @@ fun ChatScreen(
             sheet = null
         }
     }
-    if (picking) ModelSheet(client, choice, if (claude) agentOf ?: CodingApp.CLAUDE.id else null, onDismiss = { picking = false }) { ref ->
+    val agentNow = if (claude) agentOf ?: CodingApp.CLAUDE.id else CodingApp.OPENCODE.id
+    var switchTo by remember { mutableStateOf<Pair<String, ModelRef>?>(null) }
+    if (picking) ModelSheet(client, choice, agentNow, onDismiss = { picking = false }, onSwitch = { to, ref -> picking = false; switchTo = to to ref }) { ref ->
         client.modelChoice.value = client.modelChoice.value.let { if (ref == null) it - sessionId else it + (sessionId to ref) }
         picking = false
+    }
+    // Another agent's model: a new session of that agent in this folder, carrying this conversation with its first message.
+    switchTo?.let { (to, ref) ->
+        val target = CodingApp.entries.first { it.id == to }
+        val from = CodingApp.entries.firstOrNull { it.id == agentNow }?.label ?: "another agent"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { switchTo = null },
+            icon = { AppMark(target, size = 28.dp) },
+            title = { Text("Continue in ${target.label}?") },
+            text = { Text("A new ${target.label} session starts in this folder on ${ref.modelId}. This conversation goes with your first message there; this $from session stays as it is.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    switchTo = null
+                    act {
+                        val here = sessions.firstOrNull { it.id == sessionId }
+                        val next = client.create(here?.title, here?.directory, agent = to)
+                        client.modelChoice.value += (next.id to ref)
+                        client.handoffs.value += (next.id to Handoff.prefix(from, Handoff.transcript(chat.items)))
+                        onOpenSession(next.id)
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { switchTo = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -539,7 +569,7 @@ private fun OfflineCard(onRetry: () -> Unit) = Column(horizontalAlignment = Alig
 @Composable
 internal fun Messages(
     chat: ChatState, loaded: Boolean, loadError: String?, onRetry: () -> Unit, modifier: Modifier, padding: PaddingValues,
-    onDiff: () -> Unit, onOpenFile: (String) -> Unit, offline: Boolean = false, onHold: (TextItem) -> Unit,
+    onDiff: () -> Unit, onOpenFile: (String) -> Unit, offline: Boolean = false, emptyHint: String? = null, onHold: (TextItem) -> Unit,
 ) {
     val list = rememberLazyListState()
     val items = chat.items.asReversed()
@@ -559,7 +589,7 @@ internal fun Messages(
                 if ('<' !in loadError && loadError.length < 200) Text(loadError, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 androidx.compose.material3.FilledTonalButton(onClick = onRetry) { Text("Try again") }
             }
-            else Text("Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            else Text(emptyHint ?: "Tell the agent what to do. You'll approve commands and edits here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         }
         return
     }
@@ -789,13 +819,15 @@ private fun ItemView(item: Item, onHold: (TextItem) -> Unit) {
     fun Modifier.hold(t: TextItem) = if (t.local || t.messageId.isEmpty()) this else combinedClickable(onClick = {}, onLongClick = { onHold(t) })
     when (item) {
         is TextItem -> when {
-            item.role == "user" -> Row(side.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            item.role == "user" -> Column(side.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                val (context, said) = remember(item.text) { Handoff.split(item.text) }
+                if (context != null) Expandable(Modifier.padding(start = 48.dp, bottom = Space.xs), "Context from ${context.first}", context.second, mono = false)
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp),
                     modifier = Modifier.widthIn(max = 560.dp).padding(start = 48.dp).clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp)).hold(item),
                 ) {
-                    Text(item.text, Modifier.padding(horizontal = Space.m, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+                    Text(said, Modifier.padding(horizontal = Space.m, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
                 }
             }
             item.reasoning -> Expandable(side, "Thinking", item.text, mono = false)
@@ -1159,11 +1191,18 @@ private fun Composer(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelSheet(client: BridgeClient, current: ModelRef?, acp: String?, onDismiss: () -> Unit, onPick: (ModelRef?) -> Unit) {
+private fun ModelSheet(
+    client: BridgeClient, current: ModelRef?, agent: String, onDismiss: () -> Unit, onSwitch: (String, ModelRef) -> Unit, onPick: (ModelRef?) -> Unit,
+) {
     // An ACP app's models come from the bridge under its id as provider ("claude", "grok"); OpenCode's are everything else.
-    val models = client.models.collectAsState().value.filter { if (acp != null) it.providerId == acp else it.providerId != CodingApp.CLAUDE.id && it.providerId != CodingApp.GROK.id }
+    fun owner(m: ModelInfo) = if (m.providerId == CodingApp.CLAUDE.id || m.providerId == CodingApp.GROK.id) m.providerId else CodingApp.OPENCODE.id
+    val switchable = setOf(CodingApp.CLAUDE.id, CodingApp.GROK.id, CodingApp.OPENCODE.id)
+    // This session's agent first, then the others on this computer (a direct OpenCode link has only OpenCode).
+    val order = listOf(agent) + if (client.server.direct) emptyList() else client.apps.filter { it != agent && it in switchable }
+    val models = client.models.collectAsState().value
     var query by remember { mutableStateOf("") }
-    val shown = models.filter { query.isBlank() || it.name.contains(query, true) || it.providerId.contains(query, true) || it.modelId.contains(query, true) }
+    fun matches(m: ModelInfo) = query.isBlank() || m.name.contains(query, true) || m.providerId.contains(query, true) || m.modelId.contains(query, true)
+    val groups = order.map { a -> a to models.filter { owner(it) == a && matches(it) } }.filter { (a, ms) -> a == agent || ms.isNotEmpty() }
     // Opens at full height, and the list ends above the keyboard, so searching never hides the results.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -1175,31 +1214,44 @@ private fun ModelSheet(client: BridgeClient, current: ModelRef?, acp: String?, o
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m),
         )
         LazyColumn(Modifier.fillMaxHeight().imePadding()) {
-            item {
-                ListItem(
-                    headlineContent = { Text("Default model") },
-                    supportingContent = { Text("Whatever the agent is configured to use") },
-                    modifier = Modifier.clickable { onPick(null) },
-                    trailingContent = { if (current == null) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary) },
-                )
-            }
-            items(shown, key = { it.providerId + "/" + it.modelId }) { m ->
-                ListItem(
-                    headlineContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(m.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (m.free) Text(
-                                "Free", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+            groups.forEach { (a, ms) ->
+                val app = CodingApp.entries.firstOrNull { it.id == a }
+                val here = a == agent
+                item(key = "head-$a") {
+                    Row(Modifier.fillMaxWidth().padding(start = Space.m, end = Space.m, top = Space.m, bottom = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                        app?.let { AppMark(it, size = 20.dp) }
+                        Column(Modifier.padding(start = Space.s).weight(1f)) {
+                            Text(app?.label ?: a, style = MaterialTheme.typography.titleSmall)
+                            if (!here) Text("Continues this chat in a new session", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    },
-                    supportingContent = { Text("${m.providerId}/${m.modelId}", fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
-                    modifier = Modifier.clickable { onPick(ModelRef(m.providerId, m.modelId)) },
-                    trailingContent = {
-                        if (current?.providerId == m.providerId && current.modelId == m.modelId) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary)
-                    },
-                )
+                    }
+                }
+                if (here) item(key = "default") {
+                    ListItem(
+                        headlineContent = { Text("Default model") },
+                        supportingContent = { Text("Whatever the agent is configured to use") },
+                        modifier = Modifier.clickable { onPick(null) },
+                        trailingContent = { if (current == null) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary) },
+                    )
+                }
+                items(ms, key = { a + ":" + it.providerId + "/" + it.modelId }) { m ->
+                    ListItem(
+                        headlineContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(m.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (m.free) Text(
+                                    "Free", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        },
+                        supportingContent = { Text("${m.providerId}/${m.modelId}", fontFamily = Mono, style = MaterialTheme.typography.bodySmall) },
+                        modifier = Modifier.clickable { ModelRef(m.providerId, m.modelId).let { if (here) onPick(it) else onSwitch(a, it) } },
+                        trailingContent = {
+                            if (here && current?.providerId == m.providerId && current.modelId == m.modelId) Icon(rememberVectorPainter(Lucide.CircleCheck), "Selected", tint = MaterialTheme.colorScheme.primary)
+                        },
+                    )
+                }
             }
             if (models.isEmpty()) item { Text("No models reported by the bridge yet.", Modifier.padding(Space.m)) }
         }
