@@ -848,26 +848,27 @@ internal val Mono = listOf(FontWeight.Normal to "Regular", FontWeight.Medium to 
     }
     .let { if (it.isEmpty()) FontFamily.Default else FontFamily(it) }
 
-/** The phone app's text font, Hanken Grotesk (SIL OFL), from the app's own font folder. */
+/** The phone app's text font, Inter (SIL OFL), from the app's own font folder. */
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private val Sans = BridgeUi::class.java.getResourceAsStream("/fonts/hanken_grotesk.ttf")?.use { it.readBytes() }?.let { data ->
+private val Sans = BridgeUi::class.java.getResourceAsStream("/fonts/inter.ttf")?.use { it.readBytes() }?.let { data ->
     FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
-        androidx.compose.ui.text.platform.Font("hanken-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+        androidx.compose.ui.text.platform.Font("inter-${w.weight}", data, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
     })
 } ?: FontFamily.Default
 
-// Hanken Grotesk ships unhinted; forcing the auto-hinter keeps it crisp on Windows at UI sizes.
+// Inter's variable font ships unhinted; forcing the auto-hinter keeps it crisp on Windows at UI sizes.
+// Lazy, like Type: main() loads this file before Compose's text engine exists, and building these then crashes the launch.
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private val Crisp = androidx.compose.ui.text.PlatformTextStyle(
+private val Crisp by lazy { androidx.compose.ui.text.PlatformTextStyle(
     null,
     androidx.compose.ui.text.PlatformParagraphStyle(
         androidx.compose.ui.text.FontRasterizationSettings(
             androidx.compose.ui.text.FontSmoothing.SubpixelAntiAlias, androidx.compose.ui.text.FontHinting.Normal, true, true,
         ),
     ),
-)
+) }
 
-private val Type = Typography().let { t ->
+private val Type by lazy { Typography().let { t ->
     fun s(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) =
         TextStyle(fontFamily = Sans, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, platformStyle = Crisp)
     t.copy(
@@ -875,7 +876,7 @@ private val Type = Typography().let { t ->
         bodyLarge = s(16), bodyMedium = s(15, line = 22), bodySmall = s(14, line = 20),
         labelLarge = s(15, FontWeight.Medium), labelMedium = s(14, FontWeight.Medium), labelSmall = s(13, FontWeight.Medium, 18),
     )
-}
+} }
 
 // ——— Helpers ———
 

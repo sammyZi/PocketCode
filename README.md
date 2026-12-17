@@ -172,6 +172,6 @@ If you need both screens live in one session, use Anthropic's Remote Control ins
 
 [MIT](LICENSE). Bundled fonts and assets keep their own licences, in [`licenses/`](licenses):
 
-- Hanken Grotesk and JetBrains Mono (OFL);
+- Inter and JetBrains Mono (OFL);
 - xterm.js (MIT);
 - Open Doodles (CC0).

@@ -117,13 +117,7 @@ fun main(args: Array<String>) {
     // Opened from a desktop icon there's no terminal, and the current folder is the install folder or /: use home.
     val dir = File(opts["dir"] ?: if (gui && System.console() == null) System.getProperty("user.home") else ".").canonicalPath
     // A second double-click finds the first one running: say where it is instead of failing on the port.
-    if (gui && runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 400) }; true }.getOrDefault(false)) {
-        javax.swing.JOptionPane.showMessageDialog(
-            null, "PocketCode is already running. Open it from the " + (if (System.getProperty("os.name").startsWith("Mac")) "menu bar" else "tray") + ".",
-            "PocketCode", javax.swing.JOptionPane.INFORMATION_MESSAGE,
-        )
-        return
-    }
+    if (gui && runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 400) }; true }.getOrDefault(false)) return alreadyRunning()
     val name = opts["name"] ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("bridge")
     // --agent works too: it's the obvious spelling for one app. Without either, ask (OpenCode isn't offered:
     // phones pair with OpenCode 2 directly; --agents opencode still runs it through the bridge).
@@ -453,7 +447,15 @@ fun main(args: Array<String>) {
                 }
             }
         }
-    }.start(wait = !gui)
+    }.let { server ->
+        // Two launches at once both pass the check above; the one that loses the port says so instead of crashing
+        // ("Failed to launch JVM"). Shutdown hooks stop anything it started.
+        runCatching { server.start(wait = !gui) }.onFailure { e ->
+            if (!gui || generateSequence(e) { it.cause }.none { it is java.net.BindException }) throw e
+            alreadyRunning()
+            kotlin.system.exitProcess(0)
+        }
+    }
     if (gui) {
         println("  " + Style.dim("The PocketCode window is open. Closing it keeps the bridge in the tray; Quit there to stop."))
         runWindow(BridgeUi(
@@ -467,6 +469,12 @@ fun main(args: Array<String>) {
         ))
     }
 }
+
+/** A second PocketCode on a desktop: point at the one already running instead of starting another. */
+private fun alreadyRunning() = javax.swing.JOptionPane.showMessageDialog(
+    null, "PocketCode is already running. Open it from the " + (if (System.getProperty("os.name").startsWith("Mac")) "menu bar" else "tray") + ".",
+    "PocketCode", javax.swing.JOptionPane.INFORMATION_MESSAGE,
+)
 
 /** Asks which app to run; Claude Code when nobody's at the keyboard (or on Enter). */
 private fun chooseApp(): List<String> {
