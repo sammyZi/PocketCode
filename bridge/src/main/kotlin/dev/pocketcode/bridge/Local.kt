@@ -21,6 +21,13 @@ import java.util.concurrent.TimeUnit
 object Local {
     private val skip = setOf(".git", "node_modules", "build", ".gradle", "dist", "target", ".idea", ".next", "__pycache__")
 
+    /** [path] inside [folder] as a file to send whole (the phone's image, PDF and media viewer), or null if it isn't one there. */
+    fun rawFile(folder: File, path: String): File? {
+        val root = folder.canonicalFile
+        val f = File(root, path).canonicalFile
+        return f.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+    }
+
     /** Answers [route] (an OpenCode path without the query) or returns null when it isn't one of these. */
     fun handle(route: String, query: Map<String, String>, body: String, folder: String): JsonElement? {
         val root = File(folder).canonicalFile

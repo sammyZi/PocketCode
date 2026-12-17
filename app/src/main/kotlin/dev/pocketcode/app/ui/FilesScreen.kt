@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.composables.icons.lucide.ExternalLink
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -214,7 +216,22 @@ private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, pa
     var file by remember { mutableStateOf<FileContent?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showDiff by remember { mutableStateOf(false) }
-    LaunchedEffect(path) { runCatching { file = client.ocGet<FileContent>("file/content?path=${enc(path)}", dir) }.onFailure { error = it.message } }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Text and Markdown come as text; images, PDFs, video, audio and other binaries as their own bytes, into the cache.
+    var kind by remember(path) { mutableStateOf(kindOf(path)) }
+    var local by remember(path) { mutableStateOf<java.io.File?>(null) }
+    var preview by remember(path) { mutableStateOf(true) }
+    suspend fun fetchRaw() {
+        val f = viewerFile(context, path)
+        runCatching { client.download(path, dir, f); local = f }.onFailure { error = it.message ?: "Couldn't download the file" }
+    }
+    LaunchedEffect(path) {
+        if (kind == FileKind.Text || kind == FileKind.Markdown) {
+            runCatching { file = client.ocGet<FileContent>("file/content?path=${enc(path)}", dir) }.onFailure { error = it.message }
+            // A file with an unknown extension that turns out to be binary: fetch it whole and offer to open it elsewhere.
+            if (file?.type == "binary" || file?.content == "(binary file)") { kind = FileKind.Other; fetchRaw() }
+        } else fetchRaw()
+    }
     val lines = remember(file) { file?.content?.lines().orEmpty() }
     val diff = remember(file) { file?.diff?.takeIf { it.isNotBlank() }?.let(::parseDiff) }
     Scaffold(
@@ -223,6 +240,9 @@ private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, pa
                 title = { Text(path.substringAfterLast('/'), fontFamily = Mono, maxLines = 1) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(rememberVectorPainter(Lucide.ArrowLeft), "Back") } },
                 actions = {
+                    if (kind == FileKind.Markdown && file != null && !showDiff) FilterChip(preview, { preview = !preview },
+                        label = { Text(if (preview) "Preview" else "Source") }, modifier = Modifier.padding(end = Space.s))
+                    local?.let { f -> IconButton(onClick = { openWith(context, f) }) { Icon(rememberVectorPainter(Lucide.ExternalLink), "Open with") } }
                     if (diff != null) FilterChip(showDiff, { showDiff = !showDiff },
                         label = { Text(change?.let { "+${it.added} −${it.removed}" } ?: "Changes") }, modifier = Modifier.padding(end = Space.s))
                 },
@@ -232,9 +252,14 @@ private fun FileViewer(client: dev.pocketcode.app.BridgeClient, dir: String?, pa
         Box(Modifier.fillMaxSize().padding(pad)) {
             when {
                 error != null -> Text(error!!, Modifier.padding(Space.m), color = MaterialTheme.colorScheme.error)
-                file == null -> Text("Loading…", Modifier.padding(Space.m))
-                file!!.type == "binary" -> Text("Binary file, not shown.", Modifier.padding(Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                local != null -> MediaView(kind, local!!)
+                file == null -> Text(if (kind == FileKind.Text || kind == FileKind.Markdown) "Loading…" else "Downloading…", Modifier.padding(Space.m))
                 showDiff && diff != null -> LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) { items(diff) { DiffRow(it) } }
+                kind == FileKind.Markdown && preview -> SelectionContainer {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.m)) {
+                        com.mikepenz.markdown.m3.Markdown(file!!.content, components = copyableCode)
+                    }
+                }
                 else -> SelectionContainer {
                     // ponytail: one Text per line in a lazy list; fine for source files, slow for multi-MB logs.
                     LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {

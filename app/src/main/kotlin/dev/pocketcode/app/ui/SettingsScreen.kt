@@ -98,9 +98,9 @@ fun SettingsScreen() {
         ) {
             Text(
                 "Settings",
-                fontFamily = Mono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 30.sp,
+                fontFamily = Sans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
                 letterSpacing = (-0.02).em,
                 modifier = Modifier.padding(horizontal = Space.xs),
             )

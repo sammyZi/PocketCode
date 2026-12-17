@@ -33,6 +33,11 @@ class LocalTest {
         assertEquals(1, (Local.handle("find", mapOf("pattern" to "hello"), "", repo.path) as JsonArray).size)
         assertEquals("src/new.kt", (Local.handle("find/file", mapOf("query" to "new"), "", repo.path) as JsonArray).single().jsonPrimitive.content)
         assertTrue(runCatching { Local.handle("file/content", mapOf("path" to "../../etc/passwd"), "", repo.path) }.isFailure)
+        // Whole files for the viewer: only files, only inside the folder.
+        assertEquals(File(repo, "src/new.kt").canonicalPath, Local.rawFile(repo, "src/new.kt")?.path)
+        assertEquals(null, Local.rawFile(repo, "src"))
+        assertEquals(null, Local.rawFile(repo, "../${repo.name}-x/secret"))
+        assertEquals(null, Local.rawFile(repo, "../../etc/passwd"))
 
         // A worktree: its own folder and branch, then a commit there.
         val wt = Local.worktree(repo.path)

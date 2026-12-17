@@ -136,25 +136,20 @@ private fun variable(res: Int, weights: List<FontWeight>) = FontFamily(
 /** The bottom dock's warm film: a peach glow on parchment, a warm brown on dark, like the light at the page's top. */
 val DockWarm @Composable get() = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF3A2A21) else Color(0xFFF8E2CC)
 
-/** JetBrains Mono for all text, titles included (SIL OFL, see /licenses). */
+/** Hanken Grotesk for text and titles, JetBrains Mono for code; both SIL OFL (see /licenses). */
+val Sans = variable(R.font.hanken_grotesk, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
 val Mono = variable(R.font.jetbrains_mono, listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
 
 private val PocketType = Typography().run {
-    fun TextStyle.title() = copy(fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em)
-    fun TextStyle.mono(w: FontWeight = FontWeight.Normal, size: Int? = null, line: Int? = null, track: Double = -0.02) = copy(
-        fontFamily = Mono, fontWeight = w, letterSpacing = track.em,
-        fontSize = size?.sp ?: fontSize, lineHeight = line?.sp ?: lineHeight,
-    )
+    fun TextStyle.sans(w: FontWeight? = null, track: Double = 0.0) = copy(fontFamily = Sans, fontWeight = w ?: fontWeight, letterSpacing = track.em)
     copy(
-        displayLarge = displayLarge.title(), displayMedium = displayMedium.title(), displaySmall = displaySmall.title(),
-        headlineLarge = headlineLarge.title(), headlineMedium = headlineMedium.title(), headlineSmall = headlineSmall.title(),
-        titleLarge = titleLarge.title().copy(fontSize = 21.sp, lineHeight = 28.sp),
-        titleMedium = titleMedium.title().copy(fontSize = 16.sp, lineHeight = 22.sp),
-        titleSmall = titleSmall.mono(FontWeight.Medium),
-        // Monospace runs wide, so body text sits a step under Material's sizes.
-        bodyLarge = bodyLarge.mono(size = 15, line = 22, track = -0.025), bodyMedium = bodyMedium.mono(size = 14, line = 20),
-        bodySmall = bodySmall.mono(size = 12, line = 17),
-        labelLarge = labelLarge.mono(FontWeight.Medium), labelMedium = labelMedium.mono(), labelSmall = labelSmall.mono(track = -0.01),
+        displayLarge = displayLarge.sans(FontWeight.SemiBold, -0.02), displayMedium = displayMedium.sans(FontWeight.SemiBold, -0.02),
+        displaySmall = displaySmall.sans(FontWeight.SemiBold, -0.02),
+        headlineLarge = headlineLarge.sans(FontWeight.SemiBold, -0.02), headlineMedium = headlineMedium.sans(FontWeight.SemiBold, -0.02),
+        headlineSmall = headlineSmall.sans(FontWeight.SemiBold, -0.015),
+        titleLarge = titleLarge.sans(FontWeight.SemiBold, -0.01), titleMedium = titleMedium.sans(FontWeight.SemiBold), titleSmall = titleSmall.sans(FontWeight.Medium),
+        bodyLarge = bodyLarge.sans(track = 0.005), bodyMedium = bodyMedium.sans(track = 0.005), bodySmall = bodySmall.sans(track = 0.01),
+        labelLarge = labelLarge.sans(FontWeight.SemiBold, 0.005), labelMedium = labelMedium.sans(FontWeight.Medium, 0.01), labelSmall = labelSmall.sans(FontWeight.Medium, 0.01),
     )
 }
 

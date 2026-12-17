@@ -35,6 +35,7 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receive
 import io.ktor.server.request.queryString
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.RoutingContext
@@ -376,6 +377,16 @@ fun main(args: Array<String>) {
                             val res = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Local.commit(folder, body) } }
                                 .getOrElse { return@authed call.respondText(it.message ?: "Commit failed", status = HttpStatusCode.BadRequest) }
                             return@authed call.respondText(res.toString(), ContentType.Application.Json)
+                        }
+                        // A file's own bytes (images, PDFs, video, audio), for the phone's viewer. Same folders the text
+                        // route serves: on an OpenCode bridge any project OpenCode would read, otherwise the bridge's and
+                        // Claude Code sessions' folders. Never outside the folder.
+                        if (path == "file/raw") {
+                            val q = call.request.queryParameters["directory"]
+                            val folder = File(q?.takeIf { f -> "opencode" in agents || File(f).canonicalPath.let { it == dir || it.startsWith(dir + File.separator) } || acps.any { it.knows(f) } } ?: dir).canonicalFile
+                            val f = Local.rawFile(folder, call.request.queryParameters["path"].orEmpty())
+                                ?: return@authed call.respondText("No such file", status = HttpStatusCode.NotFound)
+                            return@authed call.respondFile(f)
                         }
                         // Claude Code's question cards are answered the way OpenCode's are.
                         Regex("question/([^/]+)/(reply|reject)").matchEntire(path)?.let { m -> acps.firstOrNull { it.asking(m.groupValues[1]) }?.let { a -> m to a } }?.let { (m, a) ->

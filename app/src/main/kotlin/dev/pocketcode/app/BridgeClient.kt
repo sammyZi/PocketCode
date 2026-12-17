@@ -53,6 +53,7 @@ import io.ktor.http.encodeURLPathPart
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.http.isSuccess
 import io.ktor.http.parseQueryString
+import io.ktor.utils.io.jvm.javaio.copyTo
 import io.ktor.utils.io.readUTF8Line
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -575,6 +576,21 @@ class BridgeClient(val server: Server, private val scope: CoroutineScope, privat
     }
 
     suspend inline fun <reified T> ocGet(path: String, directory: String? = null): T = ProtocolJson.decodeFromJsonElement(oc(path, directory = directory))
+
+    /** A project file's own bytes into [to] (`/oc/file/raw`), for the viewer: images, PDFs, video, audio and the rest. */
+    suspend fun download(path: String, directory: String?, to: java.io.File) {
+        if (direct) throw IOException("Viewing this file needs the PocketCode bridge on your computer.")
+        http.prepareGet(base + "/oc/file/raw") {
+            auth()
+            parameter("path", path)
+            if (directory != null) parameter("directory", directory)
+            timeout { requestTimeoutMillis = 10 * 60_000; socketTimeoutMillis = 60_000 }
+        }.execute { r ->
+            if (!r.status.isSuccess()) throw IOException(r.bodyAsText().take(200).ifBlank { "The computer said ${r.status}" })
+            to.parentFile?.mkdirs()
+            to.outputStream().use { out -> r.bodyAsChannel().copyTo(out) }
+        }
+    }
 
     /** Opens an OpenCode terminal over the bridge (`/pty/{id}`), raw frames both ways. */
     suspend fun pty(id: String, directory: String?, block: suspend DefaultClientWebSocketSession.() -> Unit) =

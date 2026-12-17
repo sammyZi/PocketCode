@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -320,7 +321,13 @@ fun ChatScreen(
                     // A terminal on the computer: OpenCode's, or the bridge's own; changes and files come from git and the disk.
                     if (hasOpenCode || !client.server.direct) IconButton(onClick = onTerminal) { Icon(rememberVectorPainter(Lucide.Terminal), "Terminal") }
                     IconButton(onClick = onDiff) {
-                        BadgedBox(badge = { if (chat.diff.isNotEmpty()) Badge { Text("${chat.diff.size}") } }) {
+                        // A small accent pill off the icon's corner, not the error-red blob over it.
+                        BadgedBox(badge = {
+                            if (chat.diff.isNotEmpty()) Badge(
+                                Modifier.offset(x = 6.dp, y = (-2).dp),
+                                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ) { Text(if (chat.diff.size > 99) "99+" else "${chat.diff.size}") }
+                        }) {
                             Icon(rememberVectorPainter(Lucide.FileDiff), "Changed files")
                         }
                     }
