@@ -208,9 +208,27 @@ private fun FileCard(f: FileDiff, expandedByDefault: Boolean) {
     val lines = remember(f.diff) { parseDiff(f.diff) }
     OutlinedCard(Modifier.padding(horizontal = Space.s).fillMaxWidth()) {
         Row(Modifier.clickable { open = !open }.padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text(f.path, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f))
-            Text("+${f.additions}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            Text("−${f.deletions}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+            // Name first, folder under it: StartEllipsis only works on one line, and two lines cut the name off.
+            val name = f.path.trimEnd('/').substringAfterLast('/')
+            val folder = f.path.trimEnd('/').substringBeforeLast('/', "")
+            Column(Modifier.weight(1f)) {
+                Text(name, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (folder.isNotEmpty()) Text(folder, fontFamily = Mono, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            }
+            // A font, image or other binary has no lines to count: say what happened to it instead of "+0 −0".
+            if (f.additions == 0 && f.deletions == 0) Text(
+                when {
+                    "deleted file mode" in f.diff -> "Deleted"
+                    "new file mode" in f.diff || "--- /dev/null" in f.diff -> "Added"
+                    "rename from" in f.diff -> "Renamed"
+                    "Binary files" in f.diff -> "Binary"
+                    else -> "No line changes"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge,
+            ) else {
+                Text("+${f.additions}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text("−${f.deletions}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+            }
             Icon(rememberVectorPainter(if (open) Lucide.ChevronUp else Lucide.ChevronDown), if (open) "Collapse" else "Expand")
         }
         if (open) {

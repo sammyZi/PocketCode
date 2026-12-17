@@ -94,7 +94,11 @@ object Local {
             FileDiff(path, "diff --git $chunk", n.first, n.second)
         }
         val untracked = git(root, listOf("ls-files", "--others", "--exclude-standard")).orEmpty().lines().filter { it.isNotBlank() }.take(100).map { path ->
-            val lines = runCatching { File(root, path).takeIf { it.length() < 300_000 }?.readLines() }.getOrNull().orEmpty()
+            val f = File(root, path)
+            // A new image or font: say so, like git does for tracked ones, instead of its bytes as "lines".
+            if (runCatching { f.inputStream().use { s -> s.readNBytes(8000).any { it == 0.toByte() } } }.getOrDefault(false))
+                return@map FileDiff(path, "new file mode 100644\nBinary files /dev/null and b/$path differ", 0, 0)
+            val lines = runCatching { f.takeIf { it.length() < 300_000 }?.readLines() }.getOrNull().orEmpty()
             FileDiff(path, "--- /dev/null\n+++ b/$path\n@@ -0,0 +1,${lines.size} @@\n" + lines.joinToString("\n") { "+$it" }, lines.size, 0)
         }
         return files + untracked

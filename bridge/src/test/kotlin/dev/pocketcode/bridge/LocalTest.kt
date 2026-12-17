@@ -81,6 +81,18 @@ class LocalTest {
     }
 
     @Test
+    fun aNewBinaryFileIsMarkedNotListedAsLines() {
+        git("init", "-q", "-b", "main"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+        git("commit", "-q", "--allow-empty", "-m", "start")
+        File(repo, "font.ttf").writeBytes(byteArrayOf(0, 1, 0, 10, 0, 65, 10))
+        File(repo, "note.txt").writeText("one\ntwo\n")
+        val d = Local.diff(repo.path).associateBy { it.path }
+        assertTrue(d.getValue("font.ttf").diff.contains("Binary files"))
+        assertEquals(0 to 0, d.getValue("font.ttf").let { it.additions to it.deletions })
+        assertEquals(2, d.getValue("note.txt").additions)
+    }
+
+    @Test
     fun pushErrorsSayWhatToDo() {
         assertTrue(Local.explainPush("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", "mytube").contains("SSH key"))
         assertTrue(Local.explainPush("ERROR: Repository not found.", "origin").contains("doesn't exist"))
