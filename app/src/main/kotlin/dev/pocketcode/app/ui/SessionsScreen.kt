@@ -244,15 +244,6 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
             modifier = Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                if (rows.isEmpty()) {
-                    Text(
-                        if (clients.isEmpty()) "Pair a computer on the Bridges tab to get started."
-                        else "No sessions yet. Start one and give the agent a task.",
-                        Modifier.widthIn(max = Space.maxContent).padding(Space.l),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 LazyColumn(
                     Modifier.widthIn(max = Space.maxContent).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + bottom + 88.dp),
@@ -268,6 +259,16 @@ fun SessionsScreen(serverId: String?, onBack: () -> Unit, onOpen: (String, Strin
                             AppChip("All", null, filter == "all") { scope.launch { app.store.setAppFilter("all") } }
                             apps.forEach { a -> AppChip(a.label, a, filter == a.id) { scope.launch { app.store.setAppFilter(a.id) } } }
                         }
+                    }
+                    // In the list, under the chips: drawn behind the list, the chips covered it.
+                    if (rows.isEmpty()) item(key = "empty") {
+                        Text(
+                            if (clients.isEmpty()) "Pair a computer on the Bridges tab to get started."
+                            else "No sessions yet. Start one and give the agent a task.",
+                            Modifier.padding(Space.l),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     val byApp = if (filter == "all" || apps.none { it.id == filter }) rows else rows.filter { it.session.agent == filter }
                     val q = query.trim()
